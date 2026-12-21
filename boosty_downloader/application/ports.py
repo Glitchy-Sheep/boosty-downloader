@@ -14,8 +14,28 @@ if TYPE_CHECKING:
     from uuid import UUID
 
     from boosty_downloader.domain.library import (
+        FilterFacets,
+        LibraryAuthor,
+        LibraryPostDetails,
         LocatedPost,
+        PostFilters,
+        PostList,
+        SavedPage,
         SavedPost,
+        TagCount,
+    )
+    from boosty_downloader.domain.library_marks import PostMarks
+    from boosty_downloader.domain.library_media import (
+        LibraryMediaItem,
+        LibraryMediaPage,
+        MediaFilters,
+        MediaIdentity,
+        MediaSelection,
+    )
+    from boosty_downloader.domain.library_mutations import (
+        BulkMarkProgress,
+        PostMarkResult,
+        SeenSelectionResult,
     )
     from boosty_downloader.domain.stored_post import (
         AuthorInfo,
@@ -159,4 +179,152 @@ class LinkResolver(Protocol):
 
     def post_folder(self, author: str, post_id: str) -> str | None:
         """Return its portable library-relative folder, or None if unavailable."""
+        ...
+
+
+class PostBodyRenderer(Protocol):
+    """Render a saved body with URLs for its post-relative media paths."""
+
+    def render(
+        self,
+        record: StoredPost,
+        *,
+        media_url: MediaUrl,
+        link_url: LinkUrl | None = None,
+    ) -> str:
+        """Return the shared post body without changing records or writing a page."""
+        ...
+
+
+class LibraryReader(Protocol):
+    """
+    Library queries and user marks for one library root.
+
+    Posts are identified by author and full post ID. Results and saved mark inputs are independent snapshots, including nested mutable values. Content updates belong to PostStore.
+
+    Read methods raise domain LibraryReadError when storage cannot provide valid data. Missing resources return None or empty collections; corrupt records remain errors.
+
+    Mutation methods raise LibraryWriteError on failed persistence or projection, and LibraryMarkConflictError when the saved state forbids a change. A durable canonical mark can survive a failed projection; repeating the request repairs it.
+    """
+
+    def authors(self) -> list[LibraryAuthor]:
+        """List authors, including those whose posts have no saved blog information."""
+        ...
+
+    def author(self, author: str) -> LibraryAuthor | None:
+        """Read one author's details and totals, or None for an unknown author."""
+        ...
+
+    def has_author(self, author: str) -> bool:
+        """Check whether the author belongs to this library without loading totals."""
+        ...
+
+    def tags(self, author: str) -> list[TagCount]:
+        """List exact tags and distinct post counts for one author."""
+        ...
+
+    def list_posts(self, author: str, filters: PostFilters) -> PostList:
+        """Query indexed rows and totals without loading full bodies."""
+        ...
+
+    def list_media(
+        self, author: str, view: MediaSelection, filters: MediaFilters
+    ) -> LibraryMediaPage:
+        """Query downloaded pieces, shared posts and filtered totals from one snapshot."""
+        ...
+
+    def post_facets(self, author: str, filters: PostFilters) -> FilterFacets:
+        """Count each post filter option while retaining the other filter groups."""
+        ...
+
+    def media_facets(
+        self, author: str, view: MediaSelection, filters: MediaFilters
+    ) -> FilterFacets:
+        """Count each media filter option while retaining the other filter groups."""
+        ...
+
+    def post(self, author: str, post_id: str) -> LibraryPostDetails | None:
+        """Read fresh content, access, marks and cover, or None for an unknown post."""
+        ...
+
+    def media_path(self, author: str, identity: MediaIdentity) -> str | None:
+        """Return a downloaded piece's recorded library-relative path, or None."""
+        ...
+
+    def post_folder(self, author: str, post_id: str) -> str | None:
+        """Return a post's recorded library-relative folder, or None if unsaved."""
+        ...
+
+    def saved_page(self, author: str, author_relative_path: str) -> SavedPage | None:
+        """Confirm a generated page's stored ownership without granting file access."""
+        ...
+
+    def get_marks(self, author: str, post_id: str) -> PostMarks | None:
+        """Return saved or empty marks for a known post, or None for an unknown one."""
+        ...
+
+    def save_marks(self, author: str, post_id: str, marks: PostMarks) -> None:
+        """
+        Save the supplied marks without changing post content or computing timestamps.
+
+        A saved folder with confirmed full post identity is required. Playback completion is decided by the caller.
+
+        Raises:
+            LookupError: The post has no confirmed saved folder.
+
+        """
+        ...
+
+    def set_seen(
+        self, author: str, post_id: str, *, seen: bool
+    ) -> PostMarkResult | None:
+        """Acknowledge or clear seen content; unknown posts return None."""
+        ...
+
+    def set_favorite(
+        self, author: str, post_id: str, *, favorite: bool
+    ) -> PostMarkResult | None:
+        """Change only favorite state; unknown posts return None."""
+        ...
+
+    def set_seen_many(
+        self,
+        author: str,
+        filters: PostFilters,
+        *,
+        seen: bool,
+        progress: Callable[[BulkMarkProgress], None] | None = None,
+    ) -> int | None:
+        """Mark a fixed selection, reporting changes; unknown authors return None."""
+        ...
+
+    def set_seen_selection(
+        self,
+        author: str,
+        post_ids: frozenset[str],
+        *,
+        seen: bool,
+        progress: Callable[[BulkMarkProgress], None] | None = None,
+    ) -> SeenSelectionResult | None:
+        """Change only the listed open posts, treating updated posts as unread."""
+        ...
+
+    def undo_seen_selection(
+        self,
+        author: str,
+        token: str,
+        *,
+        progress: Callable[[BulkMarkProgress], None] | None = None,
+    ) -> int | None:
+        """Restore the prior timestamps except where later edits supersede them."""
+        ...
+
+    def set_position(
+        self,
+        author: str,
+        identity: MediaIdentity,
+        seconds: float,
+        duration: float,
+    ) -> LibraryMediaItem | None:
+        """Update retained playable media; unknown posts or pieces return None."""
         ...
