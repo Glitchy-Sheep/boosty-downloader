@@ -13,12 +13,16 @@ _EMPTY_FILENAME_STEM: Final = 'untitled'
 # are forbidden there too and unreadable everywhere else.
 _UNSAFE_CHARS = re.compile(r'[<>:"/\\|?*\x00-\x1f\x7f]')
 
-# Windows refuses these base names even with an extension (CON.txt).
+# Windows also recognizes superscript digits in serial and printer device names.
 _RESERVED_NAMES = frozenset(
-    {'CON', 'PRN', 'AUX', 'NUL'}
-    | {f'COM{i}' for i in range(1, 10)}
-    | {f'LPT{i}' for i in range(1, 10)}
+    {'CON', 'PRN', 'AUX', 'NUL', 'CONIN$', 'CONOUT$'}
+    | {f'{port}{digit}' for port in ('COM', 'LPT') for digit in '123456789¹²³'}
 )
+
+
+def is_windows_device_name(name: str) -> bool:
+    """Check a single component, including names with extensions like 'CON .jpg'."""
+    return name.partition('.')[0].rstrip(' ').upper() in _RESERVED_NAMES
 
 
 def sanitize_filename(
@@ -49,7 +53,7 @@ def sanitize_filename(
         cleaned = _EMPTY_FILENAME_STEM
 
     result = cleaned + suffix
-    if result.split('.', 1)[0].upper() in _RESERVED_NAMES:
+    if is_windows_device_name(result):
         result = f'_{result}'
     return result
 
