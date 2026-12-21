@@ -119,6 +119,18 @@ boosty-downloader reindex -o LIBRARY --cache-dir LOCAL_INDEX_DIRECTORY
 
 Reindexing needs no credentials or network access. It changes only the disposable index and its SQLite sidecar files; canonical records, viewing marks, pages and media are preserved. Omit `--cache-dir` to use the configured index location or, by default, `LIBRARY/.boosty-downloader/index.db`.
 
+## Library viewer
+
+```bash
+boosty-downloader view -o LIBRARY
+```
+
+`view` synchronizes the disposable index and serves saved posts and media without Boosty credentials. Seen marks, favorites and playback positions are saved separately in each post's `viewer.json`; browsing does not download missing content from Boosty. Empty and incompatible libraries show an explanation. Saved `post.html` pages can also be opened directly without the viewer server.
+
+Author storage totals come from recorded downloaded-media sizes, including retained copies. They exclude pages, records and auxiliary images and do not scan every media file when opening the page. Deleted or re-encoded files affect these totals after reconciliation updates their records.
+
+See the [viewer guide](viewer.md) for Posts and Media, playback, keyboard controls, local file actions and the trust rules for `--lan`. The [read API contract](../development/07-viewer-api.md) describes the server routes and media handling.
+
 ## Moving from v4
 
 Choose a separate destination for v5, download into it and keep the old folder for posts that Boosty no longer serves. There is no automatic migration or adoption, and v5 never reads the old SQLite download cache. Do not copy v4 post folders into a marked v5 library or add a format marker by hand.
