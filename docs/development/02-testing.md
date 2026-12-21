@@ -18,6 +18,8 @@ The project uses [pytest](https://docs.pytest.org/) with [pytest-asyncio](https:
 
 Pytest removes successful tests' `tmp_path` directories and keeps failed cases for debugging. A successful run also clears its session directory. To inspect a passing test's files, run it with `-o tmp_path_retention_policy=all`. See [pytest temporary directory retention](https://docs.pytest.org/en/stable/how-to/tmp_path.html#temporary-directory-location-and-retention).
 
+Sample library tests use `compact_sample_media()` during generation when they only need real files and records. They copy the small library into each test's own directory before changing it. Keep the default media sizes for image dimensions, playback durations and the thumbnail transfer budget.
+
 ## Running a Single Test
 
 ```bash
