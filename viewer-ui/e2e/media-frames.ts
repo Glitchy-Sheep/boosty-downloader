@@ -18,13 +18,15 @@ export type {
   TabName,
 } from './media-switch-recording'
 
+const motionBudgetMs = 400
+
 /** Record rendered frames, including the delayed response and the first mounted pane. */
 export async function switchFrames(
   page: Page,
   action: TabAction,
   capture: SwitchCaptureWindow = {},
 ): Promise<SwitchRecording> {
-  return page.evaluate(captureSwitch, { action, ...capture })
+  return page.evaluate(captureSwitch, { action, ...capture, motionBudgetMs })
 }
 
 /** Sample actual CSS transitions separately from the wall-clock recordings. */
@@ -120,7 +122,7 @@ export function verifySwitch(frames: SwitchFrame[], destination: TabName): void 
     (pane) => Math.round(pane.opacity * 255) === 255 && Math.abs(pane.x) < 0.1,
   )
   expect(settled).toBeDefined()
-  expect(settled!.time - appeared!.time).toBeLessThan(400)
+  expect(settled!.time - appeared!.time).toBeLessThan(motionBudgetMs)
   const last = frames.at(-1)!
   expect(last.panes.find((pane) => pane.tab === destination)).toMatchObject({
     opacity: 1,

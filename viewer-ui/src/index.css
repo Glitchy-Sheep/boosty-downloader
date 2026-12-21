@@ -1,0 +1,42 @@
+@import 'tailwindcss';
+@import 'tw-animate-css';
+@import 'shadcn/tailwind.css';
+@import './ui-kit/tokens.css';
+@import './ui-kit/choice-menu.css';
+@import './features/posts/post-body.css';
+@import './app/author-shell.css';
+@import './features/media/media-viewer.css';
+@import './features/player/player-bar.css';
+@import './features/files/file-actions.css';
+@import './features/timeline/docked-layout.css';
+
+/* Dark is the default; the light palette follows the system setting. */
+@custom-variant dark {
+  @media not (prefers-color-scheme: light) {
+    @slot;
+  }
+}
+
+@layer components {
+  mark.search-hit {
+    border-radius: 3px;
+    background: var(--search-highlight);
+    color: #141514;
+    padding: 0 1px;
+  }
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+    scrollbar-width: thin;
+    scrollbar-color: color-mix(in srgb, var(--muted-foreground) 30%, transparent) transparent;
+  }
+  html {
+    @apply font-sans;
+  }
+  body {
+    @apply bg-background text-foreground;
+    font-size: 15px;
+  }
+}
