@@ -102,6 +102,59 @@ jobs:
           fi
         timeout-minutes: 20
 
+  ui:
+    name: 🎨 Viewer quality
+    needs: quality
+    if: needs.quality.outputs.ui != 'false'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: viewer-ui
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+      - name: Install Task, uv, Python and the dependencies
+        uses: ./.github/actions/setup
+      - name: Install Node
+        uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+          cache-dependency-path: viewer-ui/package-lock.json
+      - name: Install locked dependencies
+        run: npm ci
+      - name: Check generated API types
+        working-directory: .
+        run: |
+          git ls-files --error-unmatch viewer-ui/src/library/model/api.gen.ts
+          test -f viewer-ui/src/library/model/api.gen.ts
+          task ui:types
+          git diff --exit-code -- viewer-ui/src/library/model/api.gen.ts
+      - name: Frontend formatting
+        run: npm run format:check
+      - name: TypeScript
+        run: npm run typecheck
+      - name: Lint
+        run: npm run lint
+      - name: Build and report script tests
+        run: npm run test:scripts
+      - name: Unit tests and coverage
+        run: npm run test:coverage
+      - name: Summarize frontend quality
+        if: ${{ !cancelled() }}
+        run: npm run quality:report
+      - name: Upload frontend quality reports
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: viewer-quality-results
+          path: |
+            viewer-ui/coverage/
+            viewer-ui/reports/
+          retention-days: 7
+          if-no-files-found: warn
+
   build:
     name: 📦 Build
     needs: quality

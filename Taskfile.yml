@@ -45,6 +45,73 @@ tasks:
     cmds:
       - uv sync
 
+  ui:install:
+    desc: Install the locked viewer dependencies (Node 24)
+    dir: viewer-ui
+    sources:
+      - package.json
+      - package-lock.json
+    generates:
+      - node_modules/.package-lock.json
+    cmds:
+      - npm ci
+
+  ui:types:
+    desc: Generate TypeScript contracts from the viewer API models
+    deps: [ui:install]
+    cmds:
+      - node viewer-ui/scripts/generate-api-types.mjs
+
+  ui:check:
+    desc: Check viewer formatting, types, lint, script tests and coverage
+    dir: viewer-ui
+    deps: [ui:install]
+    cmds:
+      - npm run check
+
+  ui:lint:
+    desc: Check TypeScript, React and accessibility rules
+    dir: viewer-ui
+    deps: [ui:install]
+    cmds:
+      - npm run lint
+
+  ui:typecheck:
+    desc: Check types in the app, scripts and browser tests
+    dir: viewer-ui
+    deps: [ui:install]
+    cmds:
+      - npm run typecheck
+
+  ui:test:
+    desc: Run frontend unit tests or a selected test file
+    dir: viewer-ui
+    deps: [ui:install]
+    cmds:
+      - npm test -- {{.CLI_ARGS}}
+
+  ui:format:check:
+    desc: Check frontend formatting without writing files
+    dir: viewer-ui
+    deps: [ui:install]
+    cmds:
+      - npm run format:check
+
+  ui:format:
+    desc: Format owned frontend sources and configuration
+    dir: viewer-ui
+    deps: [ui:install]
+    cmds:
+      - npm run format
+
+  ui:coverage:
+    desc: Run viewer unit tests with coverage and show quality metrics
+    dir: viewer-ui
+    deps: [ui:install]
+    cmds:
+      - defer: npm run quality:report
+      - npm run test:coverage
+
   viewer:sample:
     desc: Generate a synthetic local library for viewer development
     cmds:
@@ -187,12 +254,13 @@ tasks:
   ci:
     desc: Run everything CI runs, locally (checks + tests + build)
     summary: |
-      Mirrors the three code jobs of the CI pipeline: lint + format + types,
-      unit tests (plus integration tests when ./.env exists),
+      Checks the SQLite runtime, then runs Python and UI checks, unit tests,
+      integration tests when ./.env exists,
       and the package build. The changelog gate is PR-only and is left out.
     cmds:
       - task: check:sqlite
       - task: check
+      - task: ui:check
       - task: test
         vars: { CLI_ARGS: -v }
       - cmd: |
