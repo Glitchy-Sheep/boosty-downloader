@@ -14,6 +14,10 @@ The project uses [pytest](https://docs.pytest.org/) with [pytest-asyncio](https:
 
 `task test` runs unit and e2e tests (pytest's `testpaths`); `task test:cov` adds a coverage report. Integration and canary tests need the network and run only when their path is given.
 
+## Temporary files
+
+Pytest removes successful tests' `tmp_path` directories and keeps failed cases for debugging. A successful run also clears its session directory. To inspect a passing test's files, run it with `-o tmp_path_retention_policy=all`. See [pytest temporary directory retention](https://docs.pytest.org/en/stable/how-to/tmp_path.html#temporary-directory-location-and-retention).
+
 ## Running a Single Test
 
 ```bash

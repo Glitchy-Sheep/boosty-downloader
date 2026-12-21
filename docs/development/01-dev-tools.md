@@ -11,7 +11,11 @@
   - Windows: `winget install Task.Task` (or `scoop install task` / `choco install go-task`)
   - Linux: `sh -c "$(curl --location https://taskfile.dev/install.sh)" -- -d` (or `sudo snap install task --classic`)
 
-Python itself comes from uv: `.python-version` pins the dev version, and uv downloads that exact standalone CPython on the first `uv sync`.
+The development environment uses Python 3.14 from `.python-version`. [uv](https://docs.astral.sh/uv/concepts/python-versions/) can reuse a matching installation or download one. The package still supports Python 3.10 and later in the 3.x series.
+
+Run `task check:sqlite` to print the Python version and the SQLite version used by the index. The command runs the same [WAL, FTS5 and JSON checks](../concepts/library-index.md#reads-and-rebuilds) as the application. If the driver is missing or incompatible, run `uv sync --locked --reinstall-package sqlean.py` and repeat the check.
+
+Pin the exact `sqlean.py` release in `pyproject.toml` and update `uv.lock` together. The driver includes SQLite in its platform wheels. Check wheel availability for supported Python versions before an upgrade. Standard CPython builds on Windows x64, macOS Intel and Apple Silicon, and Linux x64 and ARM64 have prebuilt wheels. Other platforms may need a C compiler.
 
 ## Ruff (lint + format)
 
@@ -43,7 +47,8 @@ Tasks are grouped by the dev cycle: `setup` → `fix` → `check` → `test` →
 | `task fix` | Auto-fix lint and formatting, then type-check |
 | `task lint` | Lint with auto-fix (alias of `fix:lint`) |
 | `task format` | Apply formatting (alias of `fix:format`) |
-| `task check` | Run all CI checks: lint + format + types + imports |
+| `task check` | Static checks for lint, formatting, types and imports |
+| `task check:sqlite` | Check the index SQLite runtime for concurrent library access |
 | `task check:lint` | Lint only, no fixes |
 | `task check:format` | Check formatting without changes |
 | `task check:types` | Type check |
@@ -78,7 +83,7 @@ uv is one binary that manages Python itself, the venv, the lockfile and builds.
 - `uv lock` resolves the ranges from `pyproject.toml` into exact versions in `uv.lock`. `uv sync` makes `.venv` match the lockfile exactly: installs what's missing, removes what doesn't belong.
 - `uv run X` runs `X` inside the project venv from any shell state - no activation, and it re-syncs the venv automatically when the lockfile changed.
 - `uvx X` runs a tool in a throwaway environment without touching the project (like `pipx run`).
-- uv manages Python: `.python-version` pins the dev version, uv downloads that exact standalone CPython. System package updates cannot break the venv.
+- `.python-version` selects the development interpreter. The supported package range is declared separately in `pyproject.toml`.
 
 ### Typical scenarios
 
@@ -92,4 +97,4 @@ uv is one binary that manages Python itself, the venv, the lockfile and builds.
 - Don't activate the venv by habit: a stale `VIRTUAL_ENV` makes tools fail in confusing ways, and `uv run` / `task` never need activation.
 - `uv sync` removes packages installed into `.venv` by hand - declare everything in `pyproject.toml`.
 - The lockfile is `uv.lock` - commit it with every dependency change.
-- The build backend stays `poetry-core`: the `[tool.poetry] packages` block in `pyproject.toml` is required for packaging, keep it.
+- The build backend is `hatchling`; package inclusion is configured under `[tool.hatch.build.targets]` in `pyproject.toml`.

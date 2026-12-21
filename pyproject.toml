@@ -91,6 +91,8 @@ layers = [
 [tool.pytest.ini_options]
 # auto mode: every async test runs under asyncio without a manual mark.
 asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+tmp_path_retention_policy = "failed"
 # Bare `pytest` runs unit and e2e (local server) tests. Integration tests
 # need live credentials and the canary needs the network: an explicit path
 # argument (task test:api, task test:canary) overrides this.
