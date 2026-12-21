@@ -7,16 +7,21 @@
     "node": "24.x"
   },
   "scripts": {
-    "check": "npm run format:check && npm run typecheck && npm run lint && npm run test:scripts && npm run test:coverage",
-    "typecheck": "tsc -b",
-    "lint": "oxlint --threads=2 --deny-warnings src scripts *.ts",
+    "dev": "vite",
+    "build": "tsc -b && vite build && node scripts/compress-assets.mjs",
+    "check": "npm run format:check && npm run typecheck && npm run lint && npm run check:architecture && npm run test:scripts && npm run test:coverage",
+    "check:architecture": "node scripts/check-architecture.ts",
+    "typecheck": "tsc -b && tsc -p e2e/tsconfig.json",
+    "lint": "oxlint --threads=2 --deny-warnings src scripts e2e *.ts",
     "format": "oxfmt --threads=2 --write .",
     "format:check": "oxfmt --threads=2 --check .",
     "test": "vitest run",
     "pretest:coverage": "node scripts/clear-test-reports.mjs",
     "test:coverage": "vitest run --coverage --reporter=default --reporter=json --outputFile=reports/unit-tests.json",
     "test:scripts": "node --test scripts/*.test.mjs",
-    "quality:report": "node scripts/quality-report.mjs"
+    "quality:report": "node scripts/quality-report.mjs",
+    "e2e": "playwright test",
+    "preview": "vite preview"
   },
   "dependencies": {
     "@tanstack/react-query": "5.103.2",
