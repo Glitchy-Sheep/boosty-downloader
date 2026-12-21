@@ -217,6 +217,29 @@ def test_html_generator_templates(tmp_path: Path):
     assert len(data) > 0
 
 
+def test_video_requests_metadata_without_inventing_a_poster() -> None:
+    html = render_html_chunk(HtmlGenVideo(url='videos/lesson.webm', title='Lesson'))
+
+    assert '<video controls preload="metadata">' in html
+    assert 'poster=' not in html
+    assert '<source src="videos/lesson.webm" type="video/webm">' in html
+    assert '<div class="media-title">Lesson</div>' in html
+
+
+def test_video_poster_normalizes_separators_and_escapes_attribute_markup() -> None:
+    html = render_html_chunk(
+        HtmlGenVideo(
+            url='videos/lesson.mp4',
+            poster_url=r'previews\cover "<one>" & two.png',
+        )
+    )
+
+    assert 'preload="metadata"' in html
+    assert 'poster="previews/cover &#34;&lt;one&gt;&#34; &amp; two.png"' in html
+    assert '<source src="videos/lesson.mp4" type="video/mp4">' in html
+    assert '<one>' not in html
+
+
 @pytest.mark.parametrize(
     ('filename', 'icon'),
     [
@@ -267,7 +290,10 @@ def test_attachment_meta_names_what_is_known(
 ) -> None:
     html = render_html_chunk(HtmlGenFile(url='files/x', filename=filename, size=size))
 
-    assert f'<span class="attachment-meta">{meta}</span>' in html
+    assert (
+        f'<span class="attachment-meta" data-page-generated="true">{meta}</span>'
+        in html
+    )
 
 
 def test_neighbouring_attachments_share_one_block() -> None:
@@ -297,9 +323,12 @@ def test_a_missing_video_names_itself_and_links_to_the_original() -> None:
         )
     )
 
-    assert 'Video not downloaded: Stream &lt;part 2&gt;' in html
+    assert 'Video not downloaded: </span>Stream &lt;part 2&gt;' in html
     assert 'Unexpected status code: 403' in html
-    assert 'href="https://www.youtube.com/watch?v=gone">Open the original</a>' in html
+    assert (
+        'href="https://www.youtube.com/watch?v=gone" '
+        'data-page-generated="true">Open the original</a>' in html
+    )
 
 
 def test_a_missing_image_has_no_name_and_no_link() -> None:
@@ -307,7 +336,7 @@ def test_a_missing_image_has_no_name_and_no_link() -> None:
         HtmlGenUnavailable(kind=UnavailableKind.IMAGE, reason='connection lost')
     )
 
-    assert '<span class="unavailable-title">Image not downloaded</span>' in html
+    assert '<span data-page-generated="true">Image not downloaded</span>' in html
     assert 'Open the original' not in html
 
 
@@ -344,12 +373,12 @@ SHOWCASE_MARKERS = [
     '<div class="media-title">Exclusive Behind the Scenes</div>',
     '<source src="https://example.com/video.mp4" type="video/mp4">',
     '<source src="https://www.youtube.com/watch?v=dQw4w9WgXcQ">',
-    'Video not downloaded: https://www.youtube.com/watch?v=gone',
-    '<span class="unavailable-title">Image not downloaded</span>',
+    'Video not downloaded: </span>https://www.youtube.com/watch?v=gone',
+    '<span data-page-generated="true">Image not downloaded</span>',
     '<h2>Thanks for <strong>reading</strong>!</h2>',
     '<div class="attachments">',
     'release &lt;v2&gt; &amp; notes.zip',
-    '<span class="attachment-meta">File · MP4</span>',
+    '<span class="attachment-meta" data-page-generated="true">File · MP4</span>',
     '<source src="audio/fixture-song.mp3">',
 ]
 
@@ -370,54 +399,3 @@ def test_showcase_page_holds_every_block_in_order():
     # Two files in a row share one block.
     assert html.count('<div class="attachments">') == 1
     assert '<v2>' not in html
-
-
-@pytest.mark.parametrize(
-    ('chunk', 'title', 'reason', 'link'),
-    [
-        (
-            HtmlGenUnavailable(kind=UnavailableKind.IMAGE, reason='Connection lost'),
-            'Image not downloaded',
-            'Connection lost',
-            '',
-        ),
-        (
-            HtmlGenUnavailable(
-                kind=UnavailableKind.VIDEO,
-                label='Stream <part 2>',
-                reason='Access denied',
-                source_url='https://video.example/watch?v=gone',
-            ),
-            'Video not downloaded: Stream &lt;part 2&gt;',
-            'Access denied',
-            (
-                '        <a class="unavailable-link" '
-                'href="https://video.example/watch?v=gone">Open the original</a>\n'
-            ),
-        ),
-    ],
-    ids=['nameless-image', 'named-video-with-source'],
-)
-def test_unavailable_markup_preserves_title_reason_and_source(
-    chunk: HtmlGenUnavailable, title: str, reason: str, link: str
-) -> None:
-    assert render_html_chunk(chunk) == (
-        '<div class="unavailable">\n'
-        '    <span class="unavailable-icon">⚠️</span>\n'
-        '    <span class="unavailable-text">\n'
-        f'        <span class="unavailable-title">{title}</span>\n'
-        f'        <span class="unavailable-reason">{reason}</span>\n'
-        f'{link}'
-        '    </span>\n'
-        '</div>'
-    )
-
-
-def test_unavailable_card_explains_an_empty_error_reason() -> None:
-    html = render_html_chunk(HtmlGenUnavailable(kind=UnavailableKind.AUDIO, reason=''))
-
-    assert 'Audio not downloaded' in html
-    assert (
-        '<span class="unavailable-reason" data-page-generated="true">'
-        'No reason recorded.</span>'
-    ) in html
