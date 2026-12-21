@@ -29,6 +29,8 @@
 
 - Saved post pages use consistent spacing between paragraphs, including text inside lists. Line breaks within a paragraph remain distinct from paragraph boundaries.
 
+- Large libraries open and rebuild faster. Media lists and bulk seen changes also do less work per post.
+- The viewer reads existing v1 marks and writes v2 `viewer.json` records to protect newer edits during undo. Upgrade all experimental viewers that share a library before editing marks.
 
 - BREAKING: v5 stores download state in each post's `post.json` and marks the library format. It refuses unmarked destinations containing older post folders before any download request or startup write. There is no automatic migration or adoption of v4 downloads or their cache; choose a separate destination and keep the old folder for posts no longer available on Boosty
 - BREAKING: Remove `clean-cache`. Use `reindex` to rebuild the disposable search index; saved post records, viewing marks and media are preserved
@@ -41,13 +43,18 @@
 ### Fixed
 
 - Index preparation refuses an unknown `index.db` and suggests a separate `--cache-dir`. Invalid library records report the affected file and how to recover.
+- Concurrent viewers preserve independent changes to seen status, favorites and playback. A second download or render stops before it can overwrite the first command's work.
 - New media transfers reject empty output. Direct attachments with a positive expected size must match it before publication.
 - A failed offline render leaves changed pages eligible for repair on the next download.
 - When Boosty rejects a post link with HTTP 400, `download --post-url` asks for the full post URL.
 - Downloaded filenames, author folders and thumbnail records follow the same Windows device name rules on all platforms.
 - Interrupted downloads show partial results and pending page checks. Repeated post IDs in a blog listing are processed once in downloads and dry-run.
 
+- Saved post pages served by the viewer can load their own images, audio and video while keeping their sandbox isolation. Ordinary media URLs retain protection against embedding from unrelated sites.
+
 - The saved-page theme switcher works when browser storage is unavailable, including inside the viewer's sandbox. In that case the choice applies only to the current page.
+
+- Saved post pages and viewer body fragments discard unsafe link schemes while preserving their text. HTML and SVG attachments download through the viewer; confirmed generated post pages run in an opaque sandbox.
 
 - On Windows, saving a library record tolerates brief reader locks while preserving complete old or new contents
 - A failed media piece no longer causes completed pieces of the same type to download again. Each completion is saved separately, and an unavailable external video does not prevent retries for a different transient failure
