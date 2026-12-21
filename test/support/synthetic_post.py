@@ -34,12 +34,12 @@ UPDATED_AT = 1_750_100_000
 SIGNED_QUERY = '?fake-signed-query'
 
 FIRST_TEXT = 'Hello from the fixture post!'
-# Whole kilobytes and megabytes: the sizes read as "10.0 KB" and "4.0 MB" on the page.
 IMAGE_SIZE = 10 * 1024
 IMAGE_WIDTH = 1200
 IMAGE_HEIGHT = 800
 FILE_NAME = 'fixture-archive.zip'
-FILE_SIZE = 4 * 1024 * 1024
+FILE_BYTES = b'file bytes'
+FILE_SIZE = len(FILE_BYTES)
 VIDEO_TITLE = 'Fixture video'
 VIDEO_DURATION_S = 120
 VIDEO_PREVIEW = f'{IMAGES_HOST}/preview/full'
