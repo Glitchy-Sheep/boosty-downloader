@@ -53,6 +53,12 @@ def test_newlines_and_control_chars_are_removed() -> None:
     [
         ('CON', '.txt', '_CON.txt'),
         ('nul', '', '_nul'),
+        ('conin$', '.png', '_conin$.png'),
+        ('ConOut$.v1.txt', '', '_ConOut$.v1.txt'),
+        ('lpt1 .jpg', '', '_lpt1 .jpg'),
+        ('COM¹', '.txt', '_COM¹.txt'),
+        ('lpt².tsv', '', '_lpt².tsv'),
+        ('com³', '.mp4', '_com³.mp4'),
     ],
 )
 def test_windows_reserved_name_gets_a_prefix(
@@ -60,6 +66,13 @@ def test_windows_reserved_name_gets_a_prefix(
 ) -> None:
     """Windows refuses CON/NUL even with an extension - the file never saves."""
     assert sanitize_filename(name, suffix=suffix) == expected
+
+
+@pytest.mark.parametrize(
+    'name', ['COM10', 'LPT0.jpg', 'conifer.png', 'auxiliary.v1', 'lpt⁴']
+)
+def test_ordinary_names_with_a_device_prefix_are_preserved(name: str) -> None:
+    assert sanitize_filename(name) == name
 
 
 def test_trailing_dots_and_spaces_are_stripped() -> None:
