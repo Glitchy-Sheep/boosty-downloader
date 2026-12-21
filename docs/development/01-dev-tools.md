@@ -17,6 +17,26 @@ Run `task check:sqlite` to print the Python version and the SQLite version used 
 
 Pin the exact `sqlean.py` release in `pyproject.toml` and update `uv.lock` together. The driver includes SQLite in its platform wheels. Check wheel availability for supported Python versions before an upgrade. Standard CPython builds on Windows x64, macOS Intel and Apple Silicon, and Linux x64 and ARM64 have prebuilt wheels. Other platforms may need a C compiler.
 
+## Viewer development
+
+The React viewer uses Node 24 LTS, pinned in `.nvmrc`. With nvm installed, run `nvm install` and `nvm use` in the repository.
+
+- `task ui:install` installs the exact npm lockfile in `viewer-ui/`.
+- `task ui:types` generates the tracked `viewer-ui/src/library/model/api.gen.ts` from Python API models.
+- `task ui:format` formats owned frontend sources, styles and configuration with Oxfmt.
+- `task ui:format:check` checks formatting without edits. `task ui:lint` runs type-aware Oxlint.
+- `task ui:coverage` runs unit tests with coverage and prints their quality summary, including failed runs.
+
+Frontend formatting uses two spaces, single quotes, no semicolons and LF line endings. Oxfmt groups imports with `@/` as the internal prefix. Tailwind class order and package-key order are preserved. The generated API declarations and lockfile are excluded from formatting; declarations still pass TypeScript and generation-freshness checks. Use `npm run format:check` in `viewer-ui/` for a read-only formatting check.
+
+Vitest measures all production TS/TSX under `src/`, including files not imported by tests. Only tests, test helpers, generated declarations and compile-only contract assertions are excluded. `viewer-ui/coverage/index.html` shows uncovered source; JSON and LCOV reports support tooling. `viewer-ui/reports/unit-tests.json` records test results separately from coverage cleanup. `npm run quality:report` prints the latest reports; missing or invalid reports are shown as unavailable. Coverage complements the real-browser checks for CSS, focus, media and navigation.
+
+Coverage gates cap uncovered statements, branches, functions and lines at the measured baseline in `vite.config.ts`. Vitest expresses these caps as negative thresholds. Adding tested code can raise coverage without allowing more untested paths; lowering the caps as coverage improves keeps that progress. Do not raise caps or exclude production files to pass a feature's checks. The coverage command clears its previous reports first, so an interrupted run cannot leave a stale successful summary. The unit-test result in the summary is separate from the coverage gate; the command and CI job fail if either fails.
+
+The JSON contract lives in `boosty_downloader/viewer/api_models.py`. After changing it, run `task ui:types` and `task ui:check`, then commit the Python changes together with the generated TypeScript file. Do not edit `api.gen.ts` by hand. The Viewer CI job regenerates it and rejects missing, untracked or stale declarations. Python-only checks and tests do not invoke Node.
+
+`scripts/viewer_schema.py` exports every concrete request and response model as a deterministic serialization schema. Its root bundles definitions for generation; it is not an HTTP response envelope. Responses include nullable fields explicitly, and API failures use `{ "error": { "code": "...", "message": "..." } }`. The schema also defines the marks, media and opener contracts implemented by the server.
+
 ## Ruff (lint + format)
 
 [Ruff](https://docs.astral.sh/ruff/) handles both linting and formatting. Configuration: `ruff.toml`.
@@ -43,7 +63,7 @@ Tasks are grouped by the dev cycle: `setup` → `fix` → `check` → `test` →
 |---------|-------------|
 | `task setup` | First-time dev setup (venv + deps + editor settings) |
 | `task deps` | Install/sync dependencies (alias of `setup:deps`) |
-| `task ci` | Everything CI runs: checks + tests + build |
+| `task ci` | SQLite runtime check, Python and UI checks, tests and package build |
 | `task fix` | Auto-fix lint and formatting, then type-check |
 | `task lint` | Lint with auto-fix (alias of `fix:lint`) |
 | `task format` | Apply formatting (alias of `fix:format`) |
