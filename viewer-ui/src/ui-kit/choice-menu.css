@@ -1,0 +1,201 @@
+@layer components {
+  .choice-group {
+    display: grid;
+    grid-template-columns: 1.43fr 1.11fr 1fr;
+    gap: 8px;
+  }
+
+  .choice-trigger,
+  .choice-option {
+    display: flex;
+    align-items: center;
+    font-size: 12.5px;
+    line-height: 1.25;
+  }
+
+  .choice-trigger {
+    position: relative;
+    min-height: 32px;
+    gap: 5px;
+    padding-inline: 7px;
+    font-weight: 500;
+    background: var(--popover);
+    border: 1px solid var(--post-field-border);
+    border-radius: 6px;
+    white-space: nowrap;
+  }
+
+  .choice-trigger svg {
+    color: var(--muted-foreground);
+    flex: none;
+  }
+
+  .choice-trigger svg:last-child {
+    margin-left: auto;
+  }
+
+  .choice-trigger[aria-expanded='true'] svg:last-child {
+    transform: rotate(180deg);
+  }
+
+  .choice-trigger:is([aria-expanded='true'], [data-filtered='true']) {
+    background: var(--primary-soft);
+    color: var(--post-filter-active);
+    border-color: var(--post-filter-outline);
+  }
+
+  .choice-trigger:is([aria-expanded='true'], [data-filtered='true']) svg {
+    color: inherit;
+  }
+
+  .choice-trigger:hover {
+    border-color: var(--primary);
+  }
+
+  .choice-trigger:focus-visible,
+  .choice-option:focus-visible,
+  .applied-choices button:focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: -2px;
+  }
+
+  .choice-menu {
+    z-index: 80;
+    display: flex;
+    flex-direction: column;
+    width: min(226px, var(--radix-popover-content-available-width));
+    max-height: min(352px, var(--radix-popover-content-available-height));
+    font-size: 12.5px;
+    color: var(--popover-foreground);
+    background: var(--popover);
+    border: 1px solid var(--post-filter-line);
+    border-radius: 10px;
+    padding: 5px;
+    box-shadow: 0 9px 22px #0006;
+  }
+
+  .choice-menu[data-single='true'] {
+    width: min(251px, var(--radix-popover-content-available-width));
+  }
+
+  .choice-option {
+    gap: 9px;
+    width: 100%;
+    min-height: 34px;
+    padding: 6px 9px;
+    border-radius: 6px;
+    text-align: left;
+  }
+
+  .choice-option > svg,
+  .choice-option > span:last-child {
+    flex: none;
+    color: var(--muted-foreground);
+  }
+
+  .choice-check {
+    display: grid;
+    place-items: center;
+    flex: none;
+    width: 14px;
+    height: 14px;
+    border: 1px solid var(--control-border);
+    border-radius: 4px;
+  }
+
+  [data-single='true'] .choice-check {
+    border-radius: 50%;
+  }
+
+  .choice-option:hover,
+  .applied-choices button:hover {
+    background: var(--border);
+  }
+
+  .choice-option[aria-pressed='true'],
+  .applied-choices button {
+    background: var(--primary-soft);
+    color: var(--post-filter-active);
+  }
+
+  .choice-option[aria-pressed='true'] > :is(svg, span) {
+    color: inherit;
+  }
+
+  .choice-option[aria-pressed='true'] .choice-check {
+    color: var(--background);
+    background: var(--post-filter-active);
+    border-color: var(--post-filter-active);
+  }
+
+  .applied-choices {
+    display: flex;
+    flex-wrap: wrap;
+    min-width: 0;
+    max-width: 100%;
+    max-height: clamp(24px, 12dvh, 82px);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    gap: 5px;
+  }
+
+  .applied-choices button {
+    display: inline-flex;
+    max-width: 100%;
+    min-height: 24px;
+    align-items: center;
+    gap: 4px;
+    padding: 2px 8px;
+    border-radius: 12px;
+    font-size: 12px;
+  }
+
+  .applied-choices button[data-clear] {
+    margin-left: auto;
+    background: transparent;
+    color: var(--muted-foreground);
+  }
+
+  .applied-choices button[data-clear]:hover {
+    color: var(--foreground);
+  }
+
+  @container choices (width < 310px) {
+    .choice-group {
+      gap: 6px;
+    }
+    .choice-trigger {
+      font-size: 12px;
+      padding-inline: 5px;
+      gap: 4px;
+    }
+  }
+  @container choices (width < 283px) {
+    .choice-trigger {
+      padding-inline: 4px;
+      gap: 3px;
+    }
+    .choice-trigger svg:first-child {
+      width: 13px;
+      height: 13px;
+    }
+  }
+  @container choices (width < 264px) {
+    .choice-trigger svg:first-child {
+      display: none;
+    }
+  }
+  @media (width < 768px) {
+    .choice-trigger {
+      min-height: 36px;
+    }
+    .choice-trigger::before {
+      content: '';
+      position: absolute;
+      inset: -5px 0;
+    }
+    .choice-option {
+      min-height: 40px;
+    }
+  }
+}
