@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import contextlib
+import sys
 from collections.abc import Callable
 from dataclasses import dataclass
 from http import HTTPStatus
@@ -17,6 +18,7 @@ from yt_dlp.utils import DownloadError, ExtractorError
 from boosty_downloader.infrastructure.external_videos_downloader.prepared_video import (
     CaptureFinalFilePP,
     PreparedExternalVideo,
+    UnverifiedHlsError,
 )
 from boosty_downloader.infrastructure.external_videos_downloader.reserved_download import (
     EmptyVideoOutputError,
@@ -61,11 +63,7 @@ class ExtVideoInterruptedByUserError(ExtVideoError):
 
 
 class ExtVideoUnavailableError(ExtVideoError):
-    """
-    The video is gone for good: deleted, private, blocked or an unsupported link.
-
-    Retrying will not bring it back; the reason is the site's own answer.
-    """
+    """A missing or unsupported video that cannot be retried in this run."""
 
     def __init__(self, url: str, reason: str) -> None:
         super().__init__(url)
@@ -76,14 +74,8 @@ class ExtVideoUnavailableError(ExtVideoError):
 _GONE_STATUSES = frozenset({HTTPStatus.NOT_FOUND, HTTPStatus.GONE})
 
 
-def _gone_reason(error: DownloadError) -> str | None:
-    """
-    Tell a video that is gone from a failure that a retry may heal.
-
-    yt-dlp keeps the original exception in exc_info. An extractor error
-    marked expected is the site's normal answer (deleted, private, blocked,
-    unsupported url); a network failure never carries that mark.
-    """
+def _unavailable_reason(error: DownloadError) -> str | None:
+    """Report a site refusal or unsupported format once per run."""
     original = error.exc_info[1] if error.exc_info else None
     if isinstance(original, HTTPError) and original.status in _GONE_STATUSES:
         return str(original)
@@ -95,8 +87,8 @@ def _gone_reason(error: DownloadError) -> str | None:
 def _failure(
     error: DownloadError, url: str, transient: type[ExtVideoError]
 ) -> ExtVideoError:
-    """Pick the error for a yt-dlp failure: gone for good, or the transient kind."""
-    reason = _gone_reason(error)
+    """Keep transient failures eligible for a retry."""
+    reason = _unavailable_reason(error)
     if reason is not None:
         return ExtVideoUnavailableError(url, reason)
     return transient(url)
@@ -185,29 +177,50 @@ class ExternalVideosDownloader:
         """Process resolved metadata and return the actual postprocessed output."""
         outtmpl = self._build_outtmpl(directory, prepared.title)
         capture = CaptureFinalFilePP()
-        options = self._prepared_options(outtmpl, progress_hook)
+        options = self._prepared_options(outtmpl, progress_hook, capture)
         try:
             with YoutubeDL(params=cast('Any', options)) as ydl:
                 ydl.add_post_processor(capture, when='after_move')
                 prepared.process(ydl)
+        except UnverifiedHlsError as error:
+            failure = ExtVideoUnavailableError(prepared.url, str(error))
+            cause = error
         except KeyboardInterrupt as error:
-            raise ExtVideoInterruptedByUserError(prepared.url) from error
+            failure = ExtVideoInterruptedByUserError(prepared.url)
+            cause = KeyboardInterrupt(*error.args) if sys.platform == 'win32' else error
         except DownloadError as error:
-            raise _failure(error, prepared.url, ExtVideoDownloadError) from error
-        if capture.path is None:
-            raise ExtVideoDownloadError(prepared.url)
-        return capture.path
+            failure = _failure(error, prepared.url, ExtVideoDownloadError)
+            cause = DownloadError(str(error)) if sys.platform == 'win32' else error
+        else:
+            if capture.path is None:
+                raise ExtVideoDownloadError(prepared.url)
+            return capture.path
+
+        # Windows needs the fragment writer released before cleanup. Raising
+        # outside the handler keeps the original traceback out of __context__.
+        raise failure from cause
 
     def _prepared_options(
-        self, outtmpl: str, progress_hook: ExternalVideoDownloadProgressHook | None
+        self,
+        outtmpl: str,
+        progress_hook: ExternalVideoDownloadProgressHook | None,
+        capture: CaptureFinalFilePP,
     ) -> YtDlOptions:
         return {
             **self._default_ydl_options,
             'cachedir': False,
             'noplaylist': True,
+            # A missing segment can leave the duration of a recording unchanged.
+            'external_downloader': {'m3u8': 'native'},
+            'skip_unavailable_fragments': False,
+            'fragment_retries': 1,
+            # Reject a declared empty segment before yt-dlp starts reading it.
+            'min_filesize': 1,
+            'external_downloader_args': {'ffmpeg_i': ['-xerror']},
             'outtmpl': outtmpl,
             'progress_hooks': [
-                self._make_progress_hook(outtmpl, progress_hook, _HookState())
+                capture.observe_fragment,
+                self._make_progress_hook(outtmpl, progress_hook, _HookState()),
             ],
         }
 

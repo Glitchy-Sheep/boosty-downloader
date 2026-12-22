@@ -189,7 +189,6 @@ class PostMediaDownloader:
         except ExtVideoInterruptedByUserError as e:
             raise CancelledError from e
         except ExtVideoUnavailableError as e:
-            # Deleted, private, blocked: the site's answer, not a passing failure.
             message = f'{_EXT_VIDEO_UNAVAILABLE}: {e.reason}'
             raise MediaDownloadError(
                 message, resource_url=e.video_url or video.url, retryable=False

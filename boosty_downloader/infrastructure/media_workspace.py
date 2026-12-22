@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import gc
 import logging
 import os
 from contextlib import contextmanager
@@ -28,6 +29,7 @@ _WORKSPACE_PREFIX: Final = '.boosty-'
 _WORKSPACE_SUFFIX: Final = '.part'
 _OWNER_FILENAME: Final = '.owner'
 _OWNER_FORMAT: Final = b'boosty-downloader/media-output/v1\n'
+_WINDOWS_SHARING_VIOLATION: Final = 32
 _logger = logging.getLogger(__name__)
 
 
@@ -170,16 +172,32 @@ def _has_owner_marker(directory: Path, expected: bytes) -> bool:
 def _remove_workspace(
     directory: Path, identity: stat_result, marker: bytes | None
 ) -> None:
+    if not _owns_workspace(directory, identity, marker):
+        return
+    try:
+        _remove_workspace_contents(directory)
+    except PermissionError as error:
+        if getattr(error, 'winerror', None) != _WINDOWS_SHARING_VIOLATION:
+            raise
+        # A stopped video downloader can leave its writer in a reference cycle.
+        gc.collect()
+        if not _owns_workspace(directory, identity, marker):
+            return
+        _remove_workspace_contents(directory)
+    (directory / _OWNER_FILENAME).unlink(missing_ok=True)
+    directory.rmdir()
+
+
+def _owns_workspace(
+    directory: Path, identity: stat_result, marker: bytes | None
+) -> bool:
     current = _directory_identity(directory)
     if current is None or not samestat(current, identity):
-        return
+        return False
     if marker is not None and not _has_owner_marker(directory, marker):
-        return
+        return False
     current = _directory_identity(directory)
-    if current is not None and samestat(current, identity):
-        _remove_workspace_contents(directory)
-        (directory / _OWNER_FILENAME).unlink(missing_ok=True)
-        directory.rmdir()
+    return current is not None and samestat(current, identity)
 
 
 def _remove_workspace_contents(directory: Path) -> None:

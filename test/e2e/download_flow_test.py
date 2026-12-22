@@ -2,7 +2,7 @@
 
 The server serves the synthetic post and small media blobs. The run
 uses the real API client, record store, file downloader and renderer.
-Only the console reporter and yt-dlp are replaced.
+External video tests can run the installed yt-dlp against the same server.
 """
 
 from __future__ import annotations
@@ -11,6 +11,7 @@ import asyncio
 import json
 import uuid
 from dataclasses import dataclass
+from pathlib import Path
 from typing import TYPE_CHECKING, cast
 
 import pytest
@@ -32,6 +33,8 @@ from support.synthetic_post import (
     file_chunk,
     synthetic_post,
 )
+from yt_dlp.downloader.external import FFmpegFD
+from yt_dlp.downloader.hls import HlsFD
 
 from boosty_downloader.application import post_pages as post_pages_module
 from boosty_downloader.application import post_retry as post_retry_module
@@ -69,7 +72,6 @@ from boosty_downloader.infrastructure.loggers.failed_downloads_logger import (
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
-    from pathlib import Path
     from typing import Any
 
     from yarl import URL
@@ -1066,6 +1068,209 @@ async def test_real_external_adapter_saves_actual_bytes_in_post_record(
             external_videos=ExternalVideosDownloader(),
         )
         assert served == []
+
+
+def _hls_app(
+    served: list[str], respond: Callable[[], bytes | int], *, segment: str = 'middle'
+) -> web.Application:
+    playlist = (
+        b'#EXTM3U\n#EXT-X-TARGETDURATION:1\n'
+        b'#EXTINF:1,\nfirst.ts\n#EXTINF:1,\nmiddle.ts\n#EXTINF:1,\nlast.ts\n'
+        b'#EXT-X-ENDLIST\n'
+    )
+    segments = {'/first.ts': b'first', '/middle.ts': b'middle', '/last.ts': b'last'}
+
+    def serve_hls(path: str) -> web.Response:
+        if path == '/video.m3u8':
+            return web.Response(
+                body=playlist, content_type='application/vnd.apple.mpegurl'
+            )
+        body = respond() if path == f'/{segment}.ts' else segments[path]
+        if isinstance(body, int):
+            return web.Response(status=body)
+        return web.Response(body=body, content_type='video/mp2t')
+
+    payload = synthetic_post()
+    payload['data'] = [{'type': 'video', 'url': 'https://cdn.example/video.m3u8'}]
+    return _build_app(served, payload=payload, media_response=serve_hls)
+
+
+@pytest.fixture
+def download_hls(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> Callable[[TestServer], Awaitable[RunStatistics]]:
+    # Keep the synthetic bytes intact even on hosts with FFmpeg installed.
+    monkeypatch.setitem(ExternalVideosDownloader._default_ydl_options, 'fixup', 'never')
+    # A retry of the entire post would hide whether a single segment was retried.
+    monkeypatch.setattr(post_retry_module, 'MAX_DOWNLOAD_ATTEMPTS', 1)
+
+    async def download(server: TestServer) -> RunStatistics:
+        return await _run_download(
+            tmp_path,
+            server.make_url('/'),
+            _QuietReporter(),
+            external_videos=ExternalVideosDownloader(),
+        )
+
+    return download
+
+
+def _recorded_video(tmp_path: Path, status: MediaStatus) -> Path:
+    located = JsonPostStore(tmp_path).find_post(AUTHOR, POST_ID)
+    assert located is not None
+    assert located.record is not None
+    (video,) = located.record.media.values()
+    assert video.kind is MediaKind.external_video
+    assert video.status is status
+    assert video.path is not None
+    return tmp_path / located.folder / video.path
+
+
+@pytest.mark.parametrize(
+    'bad_segment', [404, 503, b''], ids=['missing', 'unavailable', 'empty']
+)
+async def test_incomplete_hls_video_remains_retryable(
+    tmp_path: Path,
+    download_hls: Callable[[TestServer], Awaitable[RunStatistics]],
+    bad_segment: bytes | int,
+) -> None:
+    body = bad_segment
+    served: list[str] = []
+    async with TestServer(_hls_app(served, lambda: body)) as server:
+        stats = await download_hls(server)
+        assert '/middle.ts' in served
+        assert stats.posts_failed == 1
+        assert stats.media.external_videos == 0
+        target = _recorded_video(tmp_path, MediaStatus.failed)
+        assert not target.exists()
+        assert not list(target.parent.glob('.boosty-*.part'))
+
+        body = b'middle'
+        stats = await download_hls(server)
+        assert stats.posts_failed == 0
+        assert stats.media.external_videos == 1
+        assert _recorded_video(tmp_path, MediaStatus.downloaded) == target
+        assert target.read_bytes() == b'firstmiddlelast'
+
+
+@pytest.fixture
+def ffmpeg_hls_format(monkeypatch: pytest.MonkeyPatch) -> None:
+    def direct_hls(url: str) -> dict[str, str]:
+        return {
+            'id': 'recording',
+            'title': 'Recording',
+            'ext': 'mp4',
+            'protocol': 'm3u8',
+            'url': url,
+        }
+
+    monkeypatch.setattr(
+        ExternalVideosDownloader, '_probe_video', staticmethod(direct_hls)
+    )
+
+
+@pytest.mark.usefixtures('ffmpeg_hls_format')
+@pytest.mark.parametrize('segment', ['first', 'middle', 'last'])
+async def test_hls_checks_fragments_even_when_the_extractor_requests_ffmpeg(
+    tmp_path: Path,
+    download_hls: Callable[[TestServer], Awaitable[RunStatistics]],
+    segment: str,
+) -> None:
+    served: list[str] = []
+    body: int | bytes = 404
+    async with TestServer(_hls_app(served, lambda: body, segment=segment)) as server:
+        stats = await download_hls(server)
+        assert served.count(f'/{segment}.ts') == 2
+        assert stats.posts_failed == 1
+        target = _recorded_video(tmp_path, MediaStatus.failed)
+        assert not target.exists()
+        assert not list(target.parent.glob('.boosty-*.part'))
+
+        body = segment.encode()
+        stats = await download_hls(server)
+        assert stats.posts_failed == 0
+        assert _recorded_video(tmp_path, MediaStatus.downloaded) == target
+        assert target.read_bytes() == b'firstmiddlelast'
+
+
+@pytest.mark.usefixtures('ffmpeg_hls_format')
+async def test_a_nested_playlist_is_not_a_completed_video(
+    tmp_path: Path, download_hls: Callable[[TestServer], Awaitable[RunStatistics]]
+) -> None:
+    playlists = {
+        '/master.m3u8': b'#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=200000\nchild.m3u8\n',
+        '/child.m3u8': b'#EXTM3U\n#EXTINF:1,\nmissing.ts\n#EXT-X-ENDLIST\n',
+    }
+
+    def serve(path: str) -> web.Response:
+        return web.Response(
+            body=playlists[path], content_type='application/vnd.apple.mpegurl'
+        )
+
+    payload = synthetic_post()
+    payload['data'] = [{'type': 'video', 'url': 'https://cdn.example/master.m3u8'}]
+    served: list[str] = []
+    async with TestServer(
+        _build_app(served, payload=payload, media_response=serve)
+    ) as server:
+        stats = await download_hls(server)
+    assert served == ['/master.m3u8', '/child.m3u8']
+    assert stats.posts_failed == 1
+    target = _recorded_video(tmp_path, MediaStatus.unavailable)
+    assert not target.exists()
+    assert not list(target.parent.glob('.boosty-*.part'))
+
+
+async def test_hls_rejects_a_silent_ffmpeg_fallback(
+    tmp_path: Path,
+    download_hls: Callable[[TestServer], Awaitable[RunStatistics]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[str] = []
+
+    def partial_video(filename: str, info: dict[str, Any]) -> bool:
+        calls.append(info['protocol'])
+        Path(filename).write_bytes(b'middlelast')
+        return True
+
+    served: list[str] = []
+    async with TestServer(_hls_app(served, lambda: b'middle')) as server:
+        with monkeypatch.context() as fallback:
+            fallback.setattr(post_retry_module, 'MAX_DOWNLOAD_ATTEMPTS', 2)
+            fallback.setattr(HlsFD, 'can_download', lambda *_: False)
+            fallback.setattr(FFmpegFD, 'real_download', staticmethod(partial_video))
+            stats = await download_hls(server)
+        assert calls == ['m3u8_native']
+        assert stats.posts_failed == 1
+        assert stats.media.external_videos == 0
+        target = _recorded_video(tmp_path, MediaStatus.unavailable)
+        log = tmp_path / AUTHOR / 'failed_downloads.log'
+        assert 'Cannot verify the HLS fragments' in log.read_text(encoding='utf-8')
+        assert not target.exists()
+        assert not list(target.parent.glob('.boosty-*.part'))
+
+        stats = await download_hls(server)
+        assert stats.posts_failed == 0
+        assert _recorded_video(tmp_path, MediaStatus.downloaded) == target
+        assert target.read_bytes() == b'firstmiddlelast'
+
+
+async def test_hls_retries_only_the_missing_segment(
+    tmp_path: Path, download_hls: Callable[[TestServer], Awaitable[RunStatistics]]
+) -> None:
+    served: list[str] = []
+
+    def middle() -> bytes | int:
+        return 404 if served.count('/middle.ts') == 1 else b'middle'
+
+    async with TestServer(_hls_app(served, middle)) as server:
+        stats = await download_hls(server)
+    assert stats.posts_failed == 0
+    assert served.count('/first.ts') == 1
+    assert served.count('/middle.ts') == 2
+    assert served.count('/last.ts') == 1
+    target = _recorded_video(tmp_path, MediaStatus.downloaded)
+    assert target.read_bytes() == b'firstmiddlelast'
 
 
 async def test_page_symlink_cannot_overwrite_a_file_outside_library(

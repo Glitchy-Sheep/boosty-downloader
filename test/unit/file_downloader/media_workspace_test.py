@@ -360,18 +360,85 @@ def test_cleanup_failure_does_not_mask_download_failure(
     assert 'Workspace is still in use' in caplog.text
 
 
-def test_explicit_cleanup_propagates_filesystem_failure(
-    library_root: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize('owner_changed', [False, True])
+def test_windows_sharing_violation_rechecks_workspace_ownership(
+    library_root: Path, monkeypatch: pytest.MonkeyPatch, *, owner_changed: bool
 ) -> None:
     directory = _stale_workspace(library_root)
-    monkeypatch.setattr(media_workspace, '_remove_workspace_contents', _deny_cleanup)
+    remove = media_workspace._remove_workspace_contents
+    blocked = True
+
+    def block_once(path: Path) -> None:
+        nonlocal blocked
+        if blocked:
+            blocked = False
+            if owner_changed:
+                (path / '.owner').write_bytes(_owner_marker('file:other'))
+            error = PermissionError('Writer still open')
+            error.winerror = 32  # type: ignore[attr-defined]
+            raise error
+        remove(path)
+
+    monkeypatch.setattr(media_workspace, '_remove_workspace_contents', block_once)
+    cleanup_media_workspaces(
+        library_root, POST_FOLDER, RELATIVE_PATH, media_id=MEDIA_ID
+    )
+
+    if owner_changed:
+        assert (directory / 'download.tmp').read_bytes() == MEDIA_BYTES
+        assert (directory / '.owner').read_bytes() == _owner_marker('file:other')
+    else:
+        assert not directory.exists()
+
+
+@pytest.mark.parametrize(('winerror', 'attempts'), [(None, 1), (5, 1), (32, 2)])
+def test_explicit_cleanup_propagates_filesystem_failure(
+    library_root: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    winerror: int | None,
+    attempts: int,
+) -> None:
+    directory = _stale_workspace(library_root)
+    calls = 0
+
+    def deny(_path: Path) -> None:
+        nonlocal calls
+        calls += 1
+        error = PermissionError('Workspace is still in use')
+        if winerror is not None:
+            error.winerror = winerror  # type: ignore[attr-defined]
+        raise error
+
+    monkeypatch.setattr(media_workspace, '_remove_workspace_contents', deny)
 
     with pytest.raises(PermissionError, match='Workspace is still in use'):
         cleanup_media_workspaces(
             library_root, POST_FOLDER, RELATIVE_PATH, media_id=MEDIA_ID
         )
 
+    assert calls == attempts
     assert (directory / 'download.tmp').read_bytes() == MEDIA_BYTES
+    assert (directory / '.owner').read_bytes() == _owner_marker()
+
+
+def test_cleanup_reports_sharing_violation_on_final_directory(
+    library_root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    directory = _stale_workspace(library_root)
+    error = PermissionError('Directory still open')
+    error.winerror = 32  # type: ignore[attr-defined]
+
+    def deny(path: Path) -> None:
+        assert path == directory
+        raise error
+
+    monkeypatch.setattr(Path, 'rmdir', deny)
+    with pytest.raises(PermissionError) as raised:
+        cleanup_media_workspaces(
+            library_root, POST_FOLDER, RELATIVE_PATH, media_id=MEDIA_ID
+        )
+
+    assert raised.value is error
 
 
 def test_cleanup_of_absent_library_does_not_create_directories(
