@@ -51,6 +51,7 @@
 - On Windows, saving a library record tolerates brief reader locks while preserving complete old or new contents
 - A failed media piece no longer causes completed pieces of the same type to download again. Each completion is saved separately, and an unavailable external video does not prevent retries for a different transient failure
 - Interrupted media transfers no longer leave incomplete files under their final names. Completed files can be recovered after interruption before the record update; filename collisions preserve existing files
+- External HLS recordings use strict segment downloads. Missing or empty segments fail the transfer. Recordings that require an unverifiable FFmpeg fallback are reported as unavailable. On Windows, failed transfers release temporary files so you can retry immediately.
 - Renaming a post on Boosty keeps its saved folder. Locally deleted media stays deleted, and author-removed media retains its saved history and local copies
 - Post folder names respect the 240-byte limit for long titles beginning with a Windows device name such as `CON.`
 - Attachment filenames use the same cleaning rules on Windows, Linux and macOS, including names with colons or backslashes. Unusually long extensions share the filename length budget
