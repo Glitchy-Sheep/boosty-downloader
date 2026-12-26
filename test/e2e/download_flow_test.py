@@ -36,6 +36,7 @@ from support.synthetic_post import (
 )
 from yt_dlp.downloader.external import FFmpegFD
 from yt_dlp.downloader.hls import HlsFD
+from yt_dlp.utils import UnsupportedError
 
 from boosty_downloader.application import post_pages as post_pages_module
 from boosty_downloader.application import post_retry as post_retry_module
@@ -639,6 +640,44 @@ async def test_a_gone_external_video_costs_one_attempt_and_keeps_the_post_readab
         assert 'External video unavailable: This video is unavailable' in log
     finally:
         await server.close()
+
+
+async def test_failed_videos_with_the_same_path_are_logged_once_each(
+    tmp_path: Path,
+) -> None:
+    class UnsupportedVideos:
+        async def download_reserved_video(
+            self, url: str, *args: object, **kwargs: object
+        ) -> Path:
+            del args, kwargs
+            raise ExtVideoUnavailableError(url, UnsupportedError(url).orig_msg)
+
+    payload = synthetic_post()
+    payload['data'] = [
+        {
+            'type': 'video',
+            'url': f'https://www.youtube.com/watch?v={video}&signature=private',
+        }
+        for video in ('aaaaaaaaaaa', 'bbbbbbbbbbb')
+    ]
+    async with TestServer(_build_app([], payload=payload)) as server:
+        for _ in range(2):
+            reporter = _QuietReporter()
+            stats = await _run_download(
+                tmp_path,
+                server.make_url('/'),
+                reporter,
+                external_videos=cast('ExternalVideosDownloader', UnsupportedVideos()),
+            )
+            assert stats.posts_failed == 1
+            assert 'private' not in ''.join(reporter.errors)
+    log = (tmp_path / AUTHOR / 'failed_downloads.log').read_text(encoding='utf-8')
+    entries = log.splitlines()
+    assert len(entries) == 2
+    assert len({line.partition(']:')[0] for line in entries}) == 2
+    assert 'Unsupported URL: https://www.youtube.com/watch' in log
+    assert '?v=' not in log
+    assert 'private' not in log
 
 
 async def test_retried_post_fetches_only_the_failed_part_and_is_counted_once(
