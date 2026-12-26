@@ -27,6 +27,7 @@ dependencies = [
     "aiohttp-retry (>=2.9.1,<3.0.0)",
     "yarl (>=1.18.3,<2.0.0)",
     "sqlalchemy (>=2.0.42,<3.0.0)",
+    "sqlean.py==3.55.0",
     "aiolimiter (>=1.2.1,<2.0.0)",
     "packaging (>=25.0,<26.0)",
     "pyperclip (>=1.9.0,<2.0.0)",
@@ -90,6 +91,8 @@ layers = [
 [tool.pytest.ini_options]
 # auto mode: every async test runs under asyncio without a manual mark.
 asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+tmp_path_retention_policy = "failed"
 # Bare `pytest` runs unit and e2e (local server) tests. Integration tests
 # need live credentials and the canary needs the network: an explicit path
 # argument (task test:api, task test:canary) overrides this.

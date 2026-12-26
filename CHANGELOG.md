@@ -6,9 +6,16 @@
 
 ### Fixed
 
+- On Windows, saving a library record tolerates brief reader locks while preserving complete old or new contents
 - Post folder names respect the 240-byte limit for long titles beginning with a Windows device name such as `CON.`
 - Attachment filenames use the same cleaning rules on Windows, Linux and macOS, including names with colons or backslashes. Unusually long extensions share the filename length budget
 - On Windows, a `.zip` attachment in `post.html` gets the archive icon like on Linux and macOS. Before, it got the generic file icon because Windows names the zip type differently
+- The library index uses a pinned SQLite runtime with the WAL-reset fix for concurrent downloads and viewing. It works independently of the SQLite version supplied by Python.
+- Opening a post waits for SQLite to finish preparing shared memory when another process opens the same library.
+- Viewing a library during a download respects committed changes in the SQLite journal, including while SQLite copies pages into the main file.
+- Search finds words at the start of lists and headings even when the previous paragraph has no explicit break. Existing libraries rebuild the index once from saved posts.
+- If SQLite cannot open or initialize a new index file, downloads continue to a writable library and the unfinished file stays out of the cache.
+- Repeat downloads reuse unchanged access records and skip rebuilding search and media rows for posts already up to date.
 
 ## 4.3.0
 
