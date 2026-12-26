@@ -13,6 +13,7 @@ import uuid
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
+from unittest.mock import Mock
 
 import pytest
 from aiohttp import ClientSession, web
@@ -926,8 +927,35 @@ async def test_published_media_is_recovered_after_completed_state_save_fails(
         _assert_post_tree(tmp_path)
 
 
+@pytest.mark.parametrize('status', [400, 403])
+async def test_first_download_losing_access_renders_the_saved_body(
+    tmp_path: Path, status: int
+) -> None:
+    locked = synthetic_post()
+    locked.update(hasAccess=False, title='Locked teaser', data=[])
+    app = _build_app(
+        [], fail_first_file=True, first_file_status=status, refreshed_payload=locked
+    )
+    async with TestServer(app) as server:
+        stats = await _run_download(tmp_path, server.make_url('/'), _QuietReporter())
+
+    assert stats.posts_failed == 1
+    assert stats.posts_downloaded == 0
+    assert read_locked_posts(tmp_path, AUTHOR)[POST_ID].post.title == 'Locked teaser'
+    saved = JsonPostStore(tmp_path).find_post(AUTHOR, POST_ID)
+    assert saved is not None
+    assert saved.record is not None
+    assert saved.record.sync.page_template is not None
+    assert saved.record.media[f'file:{FILE_ID}'].status is MediaStatus.failed
+    page = (tmp_path / saved.folder / 'post.html').read_text(encoding='utf-8')
+    assert '<title>Fixture post with every content type</title>' in page
+    assert 'images/10000000-0000-4000-8000-000000000201.png' in page
+    assert 'Locked teaser' not in page
+
+
+@pytest.mark.parametrize('storage_error', [False, True])
 async def test_refresh_losing_access_preserves_saved_body_and_previous_page(
-    tmp_path: Path,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, storage_error: bool
 ) -> None:
     locked = synthetic_post()
     locked.update(
@@ -948,6 +976,12 @@ async def test_refresh_losing_access_preserves_saved_body_and_previous_page(
         )
         page = tmp_path / AUTHOR / POST_DIR_NAME / 'post.html'
         original_page = (page.read_bytes(), page.stat().st_mtime_ns)
+        if storage_error:
+            monkeypatch.setattr(
+                JsonPostStore,
+                'save_locked_post',
+                Mock(side_effect=OSError('disk full')),
+            )
         stats = await _run_download(tmp_path, server.make_url('/'), _QuietReporter())
         assert stats.posts_failed == 1
         assert (page.read_bytes(), page.stat().st_mtime_ns) == original_page
@@ -958,7 +992,10 @@ async def test_refresh_losing_access_preserves_saved_body_and_previous_page(
         assert located.record.blocks
         assert located.record.sync.page_template is None
         observations = read_locked_posts(tmp_path, AUTHOR)
-        assert observations[POST_ID].post.title == locked['title']
+        if storage_error:
+            assert POST_ID not in observations
+        else:
+            assert observations[POST_ID].post.title == locked['title']
 
 
 async def test_author_rename_retains_post_folder(tmp_path: Path) -> None:
@@ -1318,12 +1355,15 @@ async def test_page_hardlink_is_replaced_without_modifying_other_name(
     assert '<title>Rebuild linked page</title>' in page.read_text(encoding='utf-8')
 
 
+@pytest.mark.parametrize('has_access', [False, True])
 async def test_refresh_checks_new_excluded_tags_before_saving_or_downloading(
-    tmp_path: Path,
+    tmp_path: Path, *, has_access: bool
 ) -> None:
     excluded = synthetic_post()
     excluded.update(
-        title='Excluded refreshed title', tags=[{'id': 99, 'title': 'skip-new-tag'}]
+        hasAccess=has_access,
+        title='Excluded refreshed title',
+        tags=[{'id': 99, 'title': 'skip-new-tag'}],
     )
     served: list[str] = []
     app = _build_app(
@@ -1347,6 +1387,8 @@ async def test_refresh_checks_new_excluded_tags_before_saving_or_downloading(
         )
     assert served.count(f'/file/{FILE_ID}') == 1
     assert stats.posts_without_content == 1
+    assert stats.posts_failed == 0
+    assert (POST_ID in read_locked_posts(tmp_path, AUTHOR)) is not has_access
     assert (page.read_bytes(), page.stat().st_mtime_ns) == original_page
     located = JsonPostStore(tmp_path).find_post(AUTHOR, POST_ID)
     assert located is not None

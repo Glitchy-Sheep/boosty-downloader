@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING
+from unittest.mock import patch
 
 import pytest
 from aiohttp.test_utils import TestServer
@@ -100,7 +101,14 @@ async def test_download_updates_index_and_preserves_marks_on_repeat(
         marks = PostMarks(seen_at=datetime.now(timezone.utc), favorite=True)
         JsonPostMarks(root).save_marks(AUTHOR, POST_ID, marks)
         saved_marks = (root / folder / 'viewer.json').read_bytes()
-        assert WARNING not in await _invoke(args)
+        with patch.object(
+            LibraryIndex,
+            'update_access',
+            autospec=True,
+            side_effect=LibraryIndex.update_access,
+        ) as observe:
+            assert WARNING not in await _invoke(args)
+        observe.assert_called_once()
 
     assert (root / folder / 'viewer.json').read_bytes() == saved_marks
     assert _indexed_access(index) == 'open'
