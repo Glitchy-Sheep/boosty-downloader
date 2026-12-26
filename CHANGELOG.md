@@ -2,6 +2,16 @@
 
 ### Added
 
+- Switch authors from the header and press `?` for keyboard help. Combine several media types or tags and see how many results each option would match. Open a saved photo from a post to access its local file actions.
+- Select individual posts or a range in the timeline, mark them seen or unseen and undo the change for ten seconds. Locked posts keep their marks.
+- Browse a saved v5 library with `view`, including author artwork, post counts, recorded media sizes and optional access from trusted local-network devices. Browsing needs no Boosty credentials or Internet connection.
+- Read complete saved posts with searchable text, local post links, a timeline with months grouped by year in the jump menu, URL-preserved filters and fullscreen photos. Search keeps the previous results visible until the next response arrives. Retained content stays readable after remote access closes.
+- Browse Media as All, Photos, Videos, Audio and Files, with Favorites and per-piece Unseen filters, missing-file counts, retained author-removed copies and fullscreen photo/video navigation. Posts and Media keep their own filters and positions.
+- Mark posts seen or favorite explicitly, acknowledge new content with Updated badges, and apply seen/unseen to filtered results with confirmation and progress. Opening or playing a post never marks it seen.
+- Resume audio and video from saved positions. A persistent audio queue follows navigation and provides seeking, speed, previous/next and automatic advance; marks and positions survive downloads, index rebuilds and library moves.
+- Open saved files in default applications, reveal them in Finder/Explorer, copy paths and open post folders, with visible program/script labels and compact touch/context menus. Remote devices retain supported browser viewing and downloads.
+- Resize or collapse the desktop sidebar with remembered width and use physical-key navigation, search and mark shortcuts across keyboard layouts. On phones, open the sidebar over the post while preserving playback, search drafts and timeline position; selecting a post closes it.
+
 - Downloads save small thumbnails for post images and locked teasers. Later runs fill missing thumbnails without downloading originals again; thumbnail failures warn once and preserve primary download results. Viewer thumbnail URLs fall back to local originals when needed.
 
 - Authored links between saved posts open local copies. Downloads resolve links to posts saved later in the same run; `render` and later downloads refresh processed pages when more targets become available. Viewer body links use local post routes.
@@ -42,11 +52,19 @@
 
 ### Fixed
 
+- **Mark all** and its retries only affect posts included in the confirmation. Posts added during a sync keep their marks.
+- A post unlocked during a sync can be added to favorites from the refreshed Posts or Media view without reopening the post.
+- `Esc` closes the photo in Posts and Media, even after repeated clicks or when hovering over the image with PhotoShow enabled in Zen. Focus returns to the post or gallery. An open file menu closes first.
 - Index preparation refuses an unknown `index.db` and suggests a separate `--cache-dir`. Invalid library records report the affected file and how to recover.
 - Concurrent viewers preserve independent changes to seen status, favorites and playback. A second download or render stops before it can overwrite the first command's work.
 - New media transfers reject empty output. Direct attachments with a positive expected size must match it before publication.
+- The local viewer keeps working when the browser reports no Internet connection. An interrupted Undo can be retried within the original time limit, and finished media leave the Unseen list.
 - A failed offline render leaves changed pages eligible for repair on the next download.
+- Pressing `/` immediately after closing a filter menu keeps focus in post search.
+- The viewer skips thumbnail requests for open text, audio and attachment posts without artwork.
 - When Boosty rejects a post link with HTTP 400, `download --post-url` asks for the full post URL.
+- Widening the viewer sidebar keeps the same number of post rows in view. Attachment actions stay centered when filenames wrap, and fullscreen arrows align with the photo or video.
+- Rapid Media filter changes preserve pending selections, including repeated toggles before loading finishes.
 - Downloaded filenames, author folders and thumbnail records follow the same Windows device name rules on all platforms.
 - Interrupted downloads show partial results and pending page checks. Repeated post IDs in a blog listing are processed once in downloads and dry-run.
 
@@ -76,6 +94,8 @@
 - Retries reuse the access observation from the last Boosty response.
 - The viewer rejects unsupported response encodings before saving marks, playback or undo. Selection and bulk updates accept the same 4 MiB request limit.
 - When two players show the same track, a seek in the paused player no longer prevents the playing copy from saving later progress.
+- The `S` and `F` shortcuts use the latest available marks for the selected post during fast navigation. Search results that match only the title say so in the reader.
+- Local builds check the new wheel and source archive and preserve older packages in `dist/` when installing a test build.
 
 ## 4.3.0
 

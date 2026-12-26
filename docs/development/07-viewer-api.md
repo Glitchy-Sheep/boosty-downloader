@@ -1,5 +1,7 @@
 # Viewer API
 
+Start `boosty-downloader view -o LIBRARY --no-open`. The server exposes the following read routes without Boosty credentials. The packaged UI consumes authors, filtered post lists, tags and complete post details, with body search, fullscreen images, favorites and inline playback. The Media screen lists saved media and provides local file actions when the server reports support.
+
 | GET route | Result |
 | --- | --- |
 | `/api/authors` | Authors with indexed counts and recorded media sizes |
@@ -69,6 +71,8 @@ The saved-page theme switcher tolerates unavailable browser storage. In a sandbo
 
 Expected failures share `{ "error": { "code": "...", "message": "..." } }`: invalid filters return 400, absent resources return 404, and unreadable or corrupt library data return 409 with `library_unavailable`. HTTP errors disclose no absolute library paths. Host/write guards retain their 421/403 responses. Reader I/O, file resolution and body rendering run in worker threads with independent SQLite connections.
 
+The Python models generate `viewer-ui/src/library/model/api.gen.ts`; run `task ui:types` after changing a contract. Focused HTTP checks run with `uv run pytest test/unit/viewer/ test/e2e/viewer_startup_test.py`.
+
 ## User marks
 
 Writes require `application/json`. When present, `Origin` and `Sec-Fetch-Site` must identify a same-origin request. Writes change viewing marks, preserving downloaded content and media. The post page exposes seen marks, favorites and inline playback positions. The timeline can mark a selection of posts and undo that change.
@@ -87,6 +91,8 @@ Mark values are strict booleans. Playback values are finite, nonnegative numbers
 Opening a post never marks it seen. New pieces make a previously seen post Updated; a text-only edit or a returning piece with its original addition time does not. Marking it seen again acknowledges the newest observed content. If imported addition times are ahead of the local clock, this watermark is no earlier than those times. Favorite and playback changes preserve the seen mark.
 
 A position in the last 10 seconds, or last 5 percent when shorter, is finished. A 24-second clip therefore finishes at 22.8 seconds. Finished playback stores a zero position for the next play; saving an earlier position clears the finished state. Zero duration means unknown duration and does not mark completion. Finishing media does not mark the entire post seen.
+
+The UI resumes after metadata is available, ignoring saved positions below one second. Start over saves zero immediately. Position writes are ordered per media identity across player remounts and use keepalive, including requests already in flight when the page closes. Browser termination can still prevent a queued request from starting. Cache responses update position fields without replacing the rendered player or unrelated marks; failed saves remain visible beside the player.
 
 Favorite changes optimistically update the post, matching list rows and author counts. A failure rolls back those fields while preserving later playback or unrelated updates. The response row is merged into the complete detail, retaining body and media; query-specific search fragments stay on their rows. Relevant lists and counts refresh after pending favorite writes settle.
 
@@ -120,3 +126,5 @@ The media ID is the opaque ID from a media response. Both routes return 204 on s
 Opening uses the system's default application, as a double-click does, including programs and scripts. Reveal selects the file where the file manager supports it. macOS uses Finder, Windows uses Explorer, Linux uses the desktop file manager with a folder fallback, and Termux supports opening files without reveal or folder actions. A reported OS failure returns 409 with its reason; a successful handoff does not prove the target application has finished loading.
 
 These actions require a matching `Origin`, JSON and a browser on the viewer's own computer: loopback or the local address of the accepted connection. The Host must be localhost or an IP literal. Machine-name URLs, forwarded/proxy headers and other devices receive no local actions. When supplied on the capabilities GET, Origin and fetch metadata must also be valid; that GET does not require Origin. SSH disables real openers. Linux additionally requires a graphical session and `xdg-open`. Ordinary browsing remains available in these environments.
+
+For local development, set `BOOSTY_VIEWER_OPEN_LOG` to a temporary JSONL path before starting `view`. The CLI announces recording mode; actions append their name and absolute resolved path without opening anything. This explicit hook works without a desktop and over SSH, while HTTP request guards still apply. Use it to check file actions on synthetic libraries. The ordinary application factory defaults to no opener; the CLI injects the detected system opener.

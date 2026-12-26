@@ -216,7 +216,7 @@ function ViewerFavorite({
   source: ViewerSource
   focusViewer: () => void
 }) {
-  const favorite = useFavorite(author, item.post_id)
+  const favorite = useFavorite(author, { ...post, id: item.post_id })
   return (
     <div className="flex max-w-48 flex-col items-center">
       <FavoriteButton

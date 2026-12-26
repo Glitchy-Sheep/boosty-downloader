@@ -1,0 +1,318 @@
+@layer components {
+  .post-row {
+    gap: var(--row-gap);
+    padding: 10px var(--row-pad-x);
+  }
+  .post-row-cover {
+    width: var(--cover-w);
+    aspect-ratio: 96 / 57;
+    max-height: 100%;
+    align-self: center;
+  }
+  .post-row-title {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    overflow: hidden;
+    font-size: 13px;
+    line-height: 1.32;
+  }
+}
+
+.post-sidebar-controls {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: 8px;
+  padding: 14px 15px 8px;
+}
+
+.post-stat {
+  display: inline-flex;
+  min-height: 24px;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 6px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  font-size: 11.5px;
+  white-space: nowrap;
+  transition:
+    background-color 150ms,
+    border-color 150ms;
+}
+
+.post-stat:hover,
+.post-stat[aria-pressed='true'] {
+  border-color: currentColor;
+}
+
+.post-stat[aria-pressed='true'] {
+  background: color-mix(in srgb, currentColor 12%, transparent);
+}
+
+.post-result-actions {
+  display: flex;
+  flex-wrap: wrap;
+  min-height: 37px;
+  align-items: center;
+  gap: 7px;
+  padding-top: 4px;
+  border-top: 1px solid var(--border);
+  color: var(--muted-foreground);
+  font-size: 12.5px;
+}
+
+.post-select-button {
+  display: inline-flex;
+  min-height: 26px;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding-inline: 2px;
+  border-radius: 6px;
+}
+
+.post-select-button:enabled:hover {
+  color: var(--foreground);
+}
+
+.post-select-button:disabled,
+.post-selection-menu button:disabled,
+.post-selection-notice button:disabled {
+  cursor: default;
+  opacity: 0.45;
+}
+
+.post-month {
+  display: flex;
+  width: 100%;
+  height: 100%;
+  align-items: center;
+  gap: 6px;
+  padding-inline: var(--row-pad-x);
+  background: var(--popover);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.post-month:enabled:is(:hover, [aria-expanded='true']) {
+  color: var(--primary);
+}
+
+.post-month[aria-expanded='true'] svg {
+  transform: rotate(180deg);
+}
+
+.post-month:disabled {
+  cursor: default;
+}
+
+.post-month-menu {
+  z-index: 40;
+  display: flex;
+  width: min(240px, var(--radix-dropdown-menu-trigger-width) - 24px);
+  max-height: min(306px, var(--radix-dropdown-menu-content-available-height));
+  flex-direction: column;
+  padding: 7px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--popover);
+  color: var(--popover-foreground);
+  box-shadow: 0 14px 36px #0006;
+}
+
+.post-month-options {
+  --month-year-height: 26px;
+
+  position: relative;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scroll-padding-top: var(--month-year-height);
+  scrollbar-width: thin;
+}
+
+.post-month-year {
+  position: sticky;
+  top: 0;
+  display: flex;
+  height: var(--month-year-height);
+  align-items: center;
+  gap: 8px;
+  padding-inline: 10px;
+  background: var(--popover);
+  color: var(--muted-foreground);
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.post-month-year::after {
+  height: 1px;
+  flex: 1;
+  background: var(--border);
+  content: '';
+}
+
+.post-month-menu [role='menuitem'] {
+  display: flex;
+  min-height: 34px;
+  align-items: center;
+  padding-inline: 10px;
+  border-radius: 6px;
+  outline: none;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.post-month-menu [role='menuitem'] span {
+  color: var(--muted-foreground);
+}
+
+.post-month-menu [aria-current='true'] {
+  background: var(--primary-soft);
+  color: var(--primary);
+  font-weight: 600;
+}
+
+.post-month-menu [aria-current='true'] span {
+  color: inherit;
+}
+
+.post-month-menu [data-highlighted]:not([aria-current='true']) {
+  background: var(--border);
+}
+
+.post-row {
+  scroll-margin-top: var(--post-month-height);
+}
+
+.post-row.post-selected {
+  background: color-mix(in srgb, var(--primary) 19%, var(--card));
+}
+
+.post-selection-menu,
+.post-selection-notice {
+  position: absolute;
+  z-index: 20;
+  border: 1px solid var(--control-border);
+  border-radius: 10px;
+  background: var(--popover);
+  color: var(--popover-foreground);
+  box-shadow: 0 8px 25px #0006;
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.post-selection-menu {
+  z-index: 21;
+  width: min(194px, 100% - 14px);
+  padding: 4px;
+}
+
+.post-selection-menu button {
+  display: flex;
+  width: 100%;
+  min-height: 34px;
+  align-items: center;
+  gap: 9px;
+  padding-inline: 10px;
+  border-radius: 6px;
+}
+
+.post-selection-menu button svg {
+  width: 16px;
+  height: 16px;
+  color: var(--muted-foreground);
+}
+
+.post-selection-menu button:enabled:is(:hover, :focus-visible) {
+  background: var(--primary-soft);
+}
+
+.post-selection-menu button:enabled:is(:hover, :focus-visible) svg {
+  color: var(--primary);
+}
+
+.post-selection-notice {
+  inset: auto 15px 16px;
+  display: flex;
+  min-height: 48px;
+  align-items: center;
+  gap: 9px;
+  padding: 6px 11px;
+  overflow-wrap: anywhere;
+}
+
+.post-selection-notice svg {
+  width: 17px;
+  height: 17px;
+  flex: none;
+  color: var(--primary);
+}
+
+.post-selection-notice[role='alert'] svg {
+  color: var(--destructive);
+}
+
+.post-selection-notice button {
+  min-height: 32px;
+  color: var(--primary);
+  font-weight: 600;
+}
+
+.post-selection-notice button:hover {
+  text-decoration: underline;
+}
+
+.empty-post-action {
+  min-height: 32px;
+  padding: 5px 10px;
+  border-width: 1px;
+  border-radius: 8px;
+}
+
+.empty-post-action:hover {
+  border-color: var(--primary);
+}
+
+.post-sidebar-controls button:focus-visible,
+.post-month:focus-visible,
+.post-month-menu [role='menuitem']:focus-visible,
+.post-selection-menu button:focus-visible,
+.post-selection-notice button:focus-visible,
+.empty-post-action:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+
+@container sidebar (width < 340px) {
+  .post-sidebar-controls {
+    padding-inline: 8px;
+  }
+
+  .post-stat {
+    padding-inline: 4px;
+    font-size: 11px;
+  }
+}
+
+@media (width < 768px), (pointer: coarse) {
+  .post-select-button {
+    min-height: 36px;
+  }
+
+  .empty-post-action,
+  .post-month-menu [role='menuitem'],
+  .post-selection-menu button {
+    min-height: 44px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .post-stat,
+  .post-row {
+    transition: none;
+  }
+}

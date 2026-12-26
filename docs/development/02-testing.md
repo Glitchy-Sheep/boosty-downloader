@@ -14,6 +14,20 @@ The project uses [pytest](https://docs.pytest.org/) with [pytest-asyncio](https:
 
 `task test` runs unit and e2e tests (pytest's `testpaths`); `task test:cov` adds a coverage report. Integration and canary tests need the network and run only when their path is given.
 
+## Manual viewer test on a copy
+
+Stop processes writing to the original library before copying it. Copy the complete v5 root, including the hidden `.boosty-downloader` directory. Keep an untouched backup. Older experimental builds may not read `viewer.json` after the new viewer saves marks or playback positions.
+
+Place the copy in the ignored `.sample/test-copy-v5` folder. Choose a separate empty local cache because `-o` alone can leave a configured cache pointing at the original library. Run both commands from the same checkout.
+
+```bash
+task check:sqlite
+task ui:build
+uv run boosty-downloader view -o .sample/test-copy-v5 --cache-dir .sample/test-copy-cache
+```
+
+In another terminal, run `uv run boosty-downloader reindex -o .sample/test-copy-v5 --cache-dir .sample/test-copy-cache`. Change a favorite in the viewer, save a playback position and reopen the same copy. Check that the marks persist and that search and local playback work without an internet connection while the local server is running.
+
 ## Temporary files
 
 Pytest removes successful tests' `tmp_path` directories and keeps failed cases for debugging. A successful run also clears its session directory. To inspect a passing test's files, run it with `-o tmp_path_retention_policy=all`. See [pytest temporary directory retention](https://docs.pytest.org/en/stable/how-to/tmp_path.html#temporary-directory-location-and-retention).
