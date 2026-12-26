@@ -287,7 +287,10 @@ test('writes one seen field and a normalized filtered bulk request to their endp
   vi.stubGlobal('fetch', request)
   const filters = toPostFilters({ q: '001 + %', tag: 'null', unseen: 1, fav: 1, order: 'oldest' })
   await setSeen('автор %', 'post #', true)
-  expect(await setSeenMany('автор %', { filters, seen: false })).toEqual({ count: 3 })
+  const postIds = ['001', '002', 'a / b']
+  expect(await setSeenMany('автор %', { filters, seen: false, post_ids: postIds })).toEqual({
+    count: 3,
+  })
   const author = '/api/authors/%D0%B0%D0%B2%D1%82%D0%BE%D1%80%20%25'
   expect(request.mock.calls).toEqual([
     [
@@ -304,7 +307,7 @@ test('writes one seen field and a normalized filtered bulk request to their endp
       {
         method: 'POST',
         headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
-        body: JSON.stringify({ filters, seen: false }),
+        body: JSON.stringify({ filters, seen: false, post_ids: postIds }),
         keepalive: false,
       },
     ],
@@ -336,7 +339,7 @@ test('preserves the bulk conflict response rather than reporting zero changes', 
       ),
   )
   await expect(
-    setSeenMany('writer', { filters: toPostFilters({}), seen: true }),
+    setSeenMany('writer', { filters: toPostFilters({}), seen: true, post_ids: ['first'] }),
   ).rejects.toMatchObject({
     status: 409,
     code: 'bulk_busy',

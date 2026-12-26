@@ -1,8 +1,8 @@
 import type {
   Author,
   BulkMarksProgressResponse,
-  BulkMarksRequest,
   BulkMarksResult,
+  ConfirmedBulkMarksRequest,
   ErrorBody,
   FavoriteMarkRequest,
   FilterFacets,
@@ -74,7 +74,7 @@ async function writeJson<T>(
   body:
     | FavoriteMarkRequest
     | SeenMarkRequest
-    | BulkMarksRequest
+    | ConfirmedBulkMarksRequest
     | PositionRequest
     | SelectionRequest
     | UndoRequest,
@@ -186,7 +186,10 @@ export function setSeen(author: string, postId: string, seen: boolean): Promise<
   )
 }
 
-export function setSeenMany(author: string, request: BulkMarksRequest): Promise<BulkMarksResult> {
+export function setSeenMany(
+  author: string,
+  request: ConfirmedBulkMarksRequest,
+): Promise<BulkMarksResult> {
   return writeJson(`${authorPath(author)}/marks`, request, 'POST')
 }
 
