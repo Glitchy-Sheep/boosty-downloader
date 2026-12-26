@@ -34,6 +34,7 @@
 - BREAKING: Remove `clean-cache`. Use `reindex` to rebuild the disposable search index; saved post records, viewing marks and media are preserved
 - BREAKING: `--cache-dir PATH` now places one library-wide search index at `PATH/index.db`, without an author subdirectory. It no longer controls download state
 - Every saved `post.html` is built from the complete post record, including media saved on earlier runs and placeholders for media not downloaded yet. Content filters select media transfers, and changing filters on a later run adds to the same page
+- Post folders with non-breaking spaces or joined emoji support downloads, offline rendering and local links between saved posts.
 - `download --dry-run` shares preparation with real downloads: it reports new records, existing posts to update, unchanged posts, tag exclusions and the exact selected media work. Known bytes use current API sizes; videos with unknown sizes remain explicit
 - Dry-run creates or changes no local files, including config samples, caches, failure logs and debug logs. A missing config is an error; `--debug` prints preview diagnostics on the console and keeps any existing log file unchanged
 

@@ -12,6 +12,7 @@ if TYPE_CHECKING:
     from datetime import datetime
 
 _POST_ID_PREFIX_LENGTH: Final = 8
+_C1_CONTROLS = re.compile(r'[\x80-\x9f]')
 _POST_ID_PREFIX_PATTERN = rf'[A-Za-z0-9_-]{{1,{_POST_ID_PREFIX_LENGTH}}}'
 _POST_FOLDER_PATTERN = re.compile(
     r'(?P<date>[0-9]{4}-[0-9]{2}-[0-9]{2}) - '
@@ -41,6 +42,7 @@ def compose_post_directory_name(
     prefix = f'{created_at.date()} - '
     suffix = f'{marker} ({get_post_id_prefix(post_id)})'
     budget = MAX_NAME_BYTES - len(prefix.encode('utf-8'))
+    title = _C1_CONTROLS.sub('', title)
     clean_title = _fit_title(title.strip() or 'No title', suffix, budget)
     return prefix + clean_title
 

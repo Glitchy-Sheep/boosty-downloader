@@ -6,11 +6,13 @@ import posixpath
 import re
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Final
+from unicodedata import category
 from urllib.parse import quote, unquote, urlsplit
 
 from boosty_downloader.domain.library import PostIdentity
 from boosty_downloader.domain.library_errors import LibraryReadError
 from boosty_downloader.domain.post_data_chunks import PostDataChunkText
+from boosty_downloader.domain.post_folder import parse_post_folder_id
 from boosty_downloader.domain.stored_post import ListBlock, TextBlock
 
 if TYPE_CHECKING:
@@ -31,10 +33,6 @@ class PostLink:
     suffix: str = ''
 
 
-def _has_controls(value: str) -> bool:
-    return any(not character.isprintable() for character in value)
-
-
 def _decode_component(value: str) -> str | None:
     try:
         decoded = unquote(value, errors='strict')
@@ -44,7 +42,7 @@ def _decode_component(value: str) -> str | None:
         not decoded
         or decoded in {'.', '..'}
         or decoded != decoded.strip()
-        or _has_controls(decoded)
+        or not decoded.isprintable()
         or any(character in decoded for character in '/\\')
     ):
         return None
@@ -66,7 +64,7 @@ def _post_identity(path: str) -> PostIdentity | None:
 def parse_post_link(href: str) -> PostLink | None:
     """Recognize exact Boosty post URLs without normalizing ambiguous spellings."""
     if (
-        _has_controls(href)
+        not href.isprintable()
         or any(character.isspace() for character in href)
         or '\\' in href
         or _INVALID_PERCENT.search(href)
@@ -118,13 +116,18 @@ def _item_has_post_links(item: ListItem) -> bool:
 
 
 def _is_library_folder(folder: str) -> bool:
-    parts = folder.split('/')
-    return (
-        '/' in folder
-        and not _has_controls(folder)
-        and not any(character in folder for character in '\\:')
-        and all(part and part not in {'.', '..'} for part in parts)
-    )
+    author, separator, name = folder.partition('/')
+    if not separator or not author.isprintable():
+        return False
+    if any(part in {'', '.', '..'} for part in folder.split('/')):
+        return False
+    if any(char in '\\:' or category(char) == 'Cs' for char in folder):
+        return False
+    # Existing post names may contain C1 controls. Local links percent-encode
+    # the title and must still reach the original folder after a rename.
+    if any(category(char) == 'Cc' for char in folder):
+        return parse_post_folder_id(name) is not None
+    return True
 
 
 def _target_folder(resolver: LinkResolver, identity: PostIdentity) -> str | None:

@@ -85,6 +85,9 @@ def test_components_are_decoded_once_without_assuming_uuid_ids() -> None:
         '\thttps://boosty.to/author/posts/id',
         'https://boosty.to/author/posts/id with space',
         'https://boosty.to/author/posts/%20id',
+        'https://boosty.to/author/posts/a%C2%A0b',
+        'https://boosty.to/author/posts/a%C2%85b',
+        'https://boosty.to/author/posts/a%E2%80%8Db',
         'https://boosty.to/author/posts/id%E2%80%8B',
     ],
 )
@@ -135,6 +138,24 @@ def test_saved_link_uses_stable_folder_and_encodes_special_characters_once() -> 
     assert resolver.folders == {_FIRST: folder}
 
 
+@pytest.mark.parametrize(
+    'title', ['Урок\u00a01', 'Цена 1\u202f000 ₽', 'Код 👩\u200d💻', 'Лето\u200b2026']
+)
+def test_unicode_titles_keep_links_local_in_both_readers(title: str) -> None:
+    resolver = _Resolver({_FIRST: f'author/{title}'})
+    saved = SavedPostLinks(resolver, f'author/Source {title}')
+    assert saved(_FIRST_URL) == f'../{quote(title)}/post.html'
+    assert ViewerPostLinks(resolver)(_FIRST_URL) == f'/a/author/p/{_FIRST.post_id}'
+
+
+def test_existing_post_folder_with_c1_in_title_remains_linkable() -> None:
+    name = '2026-08-14 - Урок\x851 (abcdef01)'
+    resolver = _Resolver({_FIRST: f'author/{name}'})
+    saved = SavedPostLinks(resolver, 'author/index')
+    assert saved(_FIRST_URL) == f'../{quote(name)}/post.html'
+    assert ViewerPostLinks(resolver)(_FIRST_URL) == f'/a/author/p/{_FIRST.post_id}'
+
+
 def test_saved_links_support_other_authors_and_self_links() -> None:
     resolver = _Resolver({_FIRST: 'author/target'})
 
@@ -179,6 +200,11 @@ def test_unreadable_target_keeps_remote_link_and_can_be_retried() -> None:
         '',
         '/author/post',
         'other/post',
+        'author/bad\x00name',
+        'author/bad\x7fname',
+        'author/bad\x85name',
+        'author/2026-08-14 - bad\nname (abcdef01)',
+        'author/bad\udcffname',
         'author',
         'author/../post',
         'author//post',
@@ -200,6 +226,11 @@ def test_invalid_resolver_folders_are_not_local_targets(folder: str) -> None:
     [
         '',
         '/author/post',
+        'author/bad\nname',
+        'au\x85thor/2026-08-14 - name (abcdef01)',
+        'au\u00a0thor/post',
+        'au\u200dthor/post',
+        'author/bad\udcffname',
         'author',
         'author/../post',
         'author//post',
