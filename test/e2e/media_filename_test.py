@@ -264,6 +264,8 @@ async def test_preferred_hint_finds_the_file_saved_by_post_media_downloader(
     assert result.size == len(PAYLOAD)
     assert len(relative.name.encode('utf-8')) <= MAX_NAME_BYTES
     observed = relative.as_posix()
+    if isinstance(chunk, PostDataChunkImage) and chunk.url == '/image/':
+        assert observed == 'images/untitled.png'
     assert find_media_file(
         media_id,
         DiskSnapshot({observed: actual.stat().st_size}),
