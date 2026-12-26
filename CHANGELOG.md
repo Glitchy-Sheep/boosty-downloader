@@ -75,6 +75,7 @@
 - The failure log distinguishes external videos that share a URL path without printing private query parameters.
 - Retries reuse the access observation from the last Boosty response.
 - The viewer rejects unsupported response encodings before saving marks, playback or undo. Selection and bulk updates accept the same 4 MiB request limit.
+- When two players show the same track, a seek in the paused player no longer prevents the playing copy from saving later progress.
 
 ## 4.3.0
 

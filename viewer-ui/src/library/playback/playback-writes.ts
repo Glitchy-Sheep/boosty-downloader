@@ -23,7 +23,7 @@ interface PendingPlaybackSave {
 }
 
 export interface PlaybackActivity {
-  claim: () => void
+  claim: (onSuperseded?: () => void) => void
   owns: () => boolean
   release: () => void
 }
@@ -31,6 +31,11 @@ export interface PlaybackActivity {
 interface PlaybackWriteState {
   tail: Promise<void>
   pending: PendingPlaybackSave
+}
+
+interface Player {
+  current: boolean
+  onSuperseded: (() => void) | undefined
 }
 
 function identityKey(identity: PlaybackIdentity): string {
@@ -45,17 +50,30 @@ function identityKey(identity: PlaybackIdentity): string {
 /** Active writes share an order across player remounts; idle queues retain nothing. */
 export function createPlaybackWriter() {
   const active = new Map<string, PlaybackWriteState>()
-  const owners = new Map<string, symbol>()
+  const players = new Map<string, Set<Player>>()
   const activity = (identity: PlaybackIdentity): PlaybackActivity => {
     const key = identityKey(identity)
-    const owner = Symbol('playback activity')
+    const player: Player = { current: false, onSuperseded: undefined }
     return {
-      claim: () => {
-        owners.set(key, owner)
+      claim: (onSuperseded) => {
+        const group = players.get(key) ?? new Set<Player>()
+        for (const other of group) {
+          if (other === player) continue
+          other.current = false
+          other.onSuperseded?.()
+        }
+        group.add(player)
+        players.set(key, group)
+        player.onSuperseded = onSuperseded
+        player.current = true
       },
-      owns: () => owners.get(key) === owner,
+      owns: () => player.current,
       release: () => {
-        if (owners.get(key) === owner) owners.delete(key)
+        const group = players.get(key)
+        group?.delete(player)
+        if (!group?.size) players.delete(key)
+        player.current = false
+        player.onSuperseded = undefined
       },
     }
   }
