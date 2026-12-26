@@ -6,7 +6,7 @@ import type { Locator, Page } from '@playwright/test'
 import type {
   Author,
   BulkMarksProgressResponse,
-  BulkMarksRequest,
+  ConfirmedBulkMarksRequest,
   PostDetail,
   PostList,
 } from '../src/library/model/api.gen'
@@ -411,6 +411,30 @@ test('bulk confirmation counts actual changes and cancelling performs no write',
   )
 })
 
+test('bulk confirmation does not follow a replacement in an equally sized list', async ({
+  page,
+  marks,
+}) => {
+  const change = async (id: string, seen: boolean) => {
+    const response = await page.request.put(`${marks.origin}${API}/posts/${id}/marks`, {
+      data: { seen },
+    })
+    expect(response.ok()).toBe(true)
+  }
+  await change(POST.updated, true)
+  await change(POST.another, true)
+  const filter = 'tag=stream&unseen=1'
+  await openPost(page, marks, POST.unseen, filter)
+  const dialog = await bulkConfirmation(page, true, 1)
+  await change(POST.unseen, true)
+  await change(POST.updated, false)
+  const current = await list(page, marks, filter)
+  expect(current.rows.map((item) => item.id)).toEqual([POST.updated])
+  await dialog.getByRole('button', { name: 'Mark as seen', exact: true }).click()
+  await expect(page.getByRole('dialog')).toContainText('Marked 0 posts as seen.')
+  expect((await detail(page, marks, POST.updated)).seen).toBe(false)
+})
+
 test('bulk progress keeps processed and changed counts distinct and waits for its POST result', async ({
   page,
   marks,
@@ -418,11 +442,11 @@ test('bulk progress keeps processed and changed counts distinct and waits for it
   await openPost(page, marks, POST.unseen, 'tag=stream')
   const address = page.url()
   const held = gate()
-  let requested: BulkMarksRequest | undefined
-  let progress: BulkMarksProgressResponse = { active: true, total: 4, completed: 2, changed: 1 }
+  let requested: ConfirmedBulkMarksRequest | undefined
+  let progress: BulkMarksProgressResponse = { active: true, total: 3, completed: 2, changed: 1 }
   await page.route(`**${API}/marks/progress`, (route) => route.fulfill({ json: progress }))
   await page.route(`**${API}/marks`, async (route) => {
-    requested = route.request().postDataJSON() as BulkMarksRequest
+    requested = route.request().postDataJSON() as ConfirmedBulkMarksRequest
     await held.promise
     await route.continue()
   })
@@ -436,10 +460,11 @@ test('bulk progress keeps processed and changed counts distinct and waits for it
           .getByRole('progressbar', { name: 'Marking progress' })
           .evaluate((element: HTMLProgressElement) => ({ value: element.value, max: element.max })),
       )
-      .toEqual({ value: 2, max: 4 })
-    await expect(active).toContainText('2 of 4 posts processed')
+      .toEqual({ value: 2, max: 3 })
+    await expect(active).toContainText('2 of 3 posts processed')
     await expect(active).toContainText('1 post changed')
     expect(requested).toMatchObject({ seen: true, filters: { tag: 'stream', unseen: false } })
+    expect(requested?.post_ids.toSorted()).toEqual([POST.unseen, POST.updated, POST.another])
     progress = { active: false, total: null, completed: 0, changed: 0 }
     await expect(active).toContainText('Waiting for the marking result...')
     await active.getByRole('button', { name: 'Close', exact: true }).click()

@@ -46,7 +46,7 @@ function setup() {
     author: 'studio',
     filters: toPostFilters({ tag: 'stream', unseen: 1 }),
     seen: true,
-    changeCount: 2,
+    postIds: ['first', 'second'],
   }
   return { client, wrapper, selection }
 }
@@ -64,15 +64,21 @@ test('keeps the captured selection and waits for POST when progress becomes inac
     expect(hook.result.current.start(selection)).toBe(true)
   })
   selection.filters.tag = 'changed-after-confirmation'
+  selection.postIds.push('added-after-confirmation')
   await waitFor(() => expect(hook.result.current.progress?.active).toBe(false))
   expect(hook.result.current.pending).toBe(true)
   expect(hook.result.current.operation?.selection.filters.tag).toBe('stream')
+  expect(hook.result.current.operation?.selection.postIds).toEqual(['first', 'second'])
   expect(
     request.mock.calls.find(
       ([, init]) => (init as RequestInit | undefined)?.method === 'POST',
     )?.[1],
   ).toMatchObject({
-    body: JSON.stringify({ filters: toPostFilters({ tag: 'stream', unseen: 1 }), seen: true }),
+    body: JSON.stringify({
+      filters: toPostFilters({ tag: 'stream', unseen: 1 }),
+      seen: true,
+      post_ids: ['first', 'second'],
+    }),
   })
   act(() => {
     expect(hook.result.current.start(selection)).toBe(false)
@@ -233,7 +239,7 @@ test('refreshes durable partial writes on failure and permits an explicit no-op 
   await waitFor(() => expect(hook.result.current.marks.operation?.status).toBe('error'))
   expect(hook.result.current.post.data?.seen).toBe(true)
   act(() => {
-    expect(hook.result.current.marks.start({ ...selection, changeCount: 0 })).toBe(true)
+    expect(hook.result.current.marks.start(selection)).toBe(true)
   })
   await waitFor(() => expect(hook.result.current.marks.operation?.status).toBe('success'))
   expect(hook.result.current.marks.operation?.count).toBe(0)

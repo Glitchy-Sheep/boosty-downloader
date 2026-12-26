@@ -36,7 +36,7 @@ Opening or playing a post does not mark it seen. Use **Mark as seen** deliberate
 - To mark specific posts, choose **Select**, pick rows, then open **Actions**. You can also right-click a row. Locked posts are skipped.
 - On a keyboard, hold Shift and click to select a range, or Ctrl (Command on macOS) and click to toggle individual rows. Escape leaves selection mode.
 - After marking a selection, **Undo** is available for ten seconds. It restores previous seen times, including the **Updated** state, and leaves later edits, favorites and playback alone. A temporary save error allows another attempt within the same ten seconds.
-- To mark the entire filtered result, choose **Select**, then **Mark all** before selecting any rows. Confirm the count. The operation reports progress, preserves completed changes on failure and continues if you close the dialog. Undo applies only to explicit selections.
+- To mark the entire filtered result, choose **Select**, then **Mark all** before selecting any rows. Confirm the count. The viewer keeps the list of posts from when the dialog opened. It skips posts that become locked or stop matching the filters. Later arrivals stay out of the operation, including retries. Closing the dialog lets the operation continue. Completed changes survive a failure. Undo applies only to explicit selections.
 
 Audio and video resume from saved positions and offer **Start over**. Progress is saved every five seconds while playing, on pause, after seeking while paused and when leaving the page. A position within the last ten seconds or five percent, whichever is shorter, counts as finished and starts from the beginning next time. Final page-close saves are best effort and require the server to remain available.
 
