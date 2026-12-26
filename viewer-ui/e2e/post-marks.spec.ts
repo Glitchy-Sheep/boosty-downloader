@@ -182,6 +182,13 @@ for (const layout of [
   }
 }
 
+test('a title-only result explains why the post matched the search', async ({ page, marks }) => {
+  await openPost(page, marks, POST.unseen, 'q=Unseen')
+  const banner = pane(page).getByRole('search', { name: 'Search in this post' })
+  await expect(banner).toContainText('Match in the title')
+  await expect(banner.getByRole('button', { name: 'Next match' })).toBeDisabled()
+})
+
 test('seen changes optimistically remove a filtered row and refresh both author counters', async ({
   page,
   marks,
