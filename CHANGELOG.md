@@ -53,6 +53,7 @@
 ### Fixed
 
 - **Mark all** and its retries only affect posts included in the confirmation. Posts added during a sync keep their marks.
+- A post unlocked during a sync can be added to favorites from the refreshed Posts or Media view without reopening the post.
 - `Esc` closes the photo in Posts and Media, even after repeated clicks or when hovering over the image with PhotoShow enabled in Zen. Focus returns to the post or gallery. An open file menu closes first.
 - Index preparation refuses an unknown `index.db` and suggests a separate `--cache-dir`. Invalid library records report the affected file and how to recover.
 - Concurrent viewers preserve independent changes to seen status, favorites and playback. A second download or render stops before it can overwrite the first command's work.

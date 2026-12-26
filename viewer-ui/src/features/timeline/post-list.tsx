@@ -363,7 +363,7 @@ export function PostList({
 type MarkedPostRowProps = Omit<PostRowProps, 'favorite'>
 
 const MarkedPostRow = memo(function MarkedPostRow(props: MarkedPostRowProps) {
-  const favorite = useFavorite(props.author, props.post.id)
+  const favorite = useFavorite(props.author, props.post)
   return <PostRow {...props} favorite={favorite} />
 })
 

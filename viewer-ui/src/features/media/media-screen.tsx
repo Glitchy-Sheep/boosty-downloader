@@ -214,7 +214,7 @@ function MediaFavorite({
   postId: string
   post: MediaPost
 }) {
-  const mark = useFavorite(author, postId)
+  const mark = useFavorite(author, { ...post, id: postId })
   if (post.access === 'locked') return null
   return (
     <>

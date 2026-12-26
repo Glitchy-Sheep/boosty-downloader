@@ -292,6 +292,38 @@ test('a favorite removed on Posts refreshes hidden Media before its filtered pan
   }
 })
 
+test('the grid and fullscreen hearts use current access after a post unlocks', async ({
+  page,
+  corpus,
+}) => {
+  await resetMarks(page, corpus, 2, false)
+  try {
+    const url = `${corpus.origin}${API_PATH}/posts/${postId(2)}`
+    await page.route(url, async (route) => {
+      const post = await detail(page, corpus, 2)
+      await route.fulfill({ json: { ...post, access: 'locked', body_html: '', media: [] } })
+    })
+    await page.goto(`${corpus.origin}/a/${AUTHOR}/p/${postId(2)}`)
+    await expect(pane(page, 'posts').getByRole('heading', { level: 1 })).toHaveText('Media post 02')
+    await tab(page, 'Media')
+    const item = (await inventory(page, corpus)).items.find(
+      (piece) => piece.post_id === postId(2) && piece.kind === 'images',
+    )!
+    const tile = page.locator(`[data-media-tile="${item.id}"]`)
+    await tile.hover()
+    await tile.getByRole('button', { name: 'Add to favorites' }).click()
+    await expect(tile.getByRole('button', { name: 'Remove from favorites' })).toBeEnabled()
+    expect((await detail(page, corpus, 2)).favorite).toBe(true)
+    await page.locator(`[data-media-id="${item.id}"]`).click()
+    const dialog = page.getByRole('dialog', { name: 'Media viewer' })
+    await dialog.getByRole('button', { name: 'Remove from favorites' }).click()
+    await expect(dialog.getByRole('button', { name: 'Add to favorites' })).toBeEnabled()
+    expect((await detail(page, corpus, 2)).favorite).toBe(false)
+  } finally {
+    await resetMarks(page, corpus, 2)
+  }
+})
+
 test('a favorite removed in Media updates the retained filtered Posts list and counters', async ({
   page,
   corpus,

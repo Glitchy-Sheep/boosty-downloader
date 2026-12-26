@@ -70,7 +70,7 @@ function AudioCard({ author, item, post, active, onStart }: AudioCardProps) {
   const { actions, local } = useMediaFileActions(author, item, { onOpen: () => store.pause() })
   const visibleActions = local ? actions : actions.filter((action) => action.id === 'download')
   const fileLabel = displayFileName(fileNameOnDisk(item))
-  const favorite = useFavorite(author, item.post_id)
+  const favorite = useFavorite(author, { ...post, id: item.post_id })
   const postTitle = post.title.trim()
   const title = item.title?.trim() || postTitle || 'Untitled track'
   const dimmed = item.removed && !playing

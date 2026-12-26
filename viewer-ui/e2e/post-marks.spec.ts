@@ -314,6 +314,26 @@ test('an unopened row heart uses its listing and keeps the current page while ke
   ).toBeVisible()
 })
 
+test('a newly unlocked row heart works with an older locked detail in the cache', async ({
+  page,
+  marks,
+}) => {
+  const url = `${marks.origin}${API}/posts/${POST.unopened}`
+  await page.route(url, async (route) => {
+    const post = await detail(page, marks, POST.unopened)
+    await route.fulfill({ json: { ...post, access: 'locked', body_html: '', media: [] } })
+  })
+  await openPost(page, marks, POST.unopened)
+  await expect(pane(page).getByRole('button', { name: /favorites/ })).toHaveCount(0)
+  await row(page, POST.unseen).getByRole('link').click()
+  await expect(pane(page).getByRole('heading', { level: 1 })).toHaveText('Unseen stream')
+  const target = row(page, POST.unopened)
+  await target.hover()
+  await target.getByRole('button', { name: 'Add to favorites' }).click()
+  await expect(target.getByRole('button', { name: 'Remove from favorites' })).toBeEnabled()
+  expect((await detail(page, marks, POST.unopened)).favorite).toBe(true)
+})
+
 test.describe('touch row hearts', () => {
   test.use({ hasTouch: true, viewport: { width: 390, height: 1000 } })
   for (const colorScheme of ['light', 'dark'] as const) {
