@@ -298,7 +298,9 @@ async def test_restoring_target_page_does_not_rewrite_unchanged_source(
 
 
 @pytest.mark.parametrize('target_first', [False, True])
-@pytest.mark.parametrize('title', ['lesson', 'cafe\u0301'])
+@pytest.mark.parametrize(
+    'title', ['lesson', 'cafe\u0301', 'Урок\u00a01 👩\u200d💻', 'Урок\x851']
+)
 async def test_portable_future_folders_match_dry_run_in_either_order(
     tmp_path: Path, title: str, *, target_first: bool
 ) -> None:
@@ -329,6 +331,7 @@ async def test_portable_future_folders_match_dry_run_in_either_order(
     assert _page(tmp_path, TARGET_ID).parent.relative_to(tmp_path).as_posix() == (
         expected_folder
     )
+    _assert_link(tmp_path, _local_link(tmp_path))
     assert _state(_page(tmp_path, SOURCE_ID)) == source_before
     assert stats.posts_downloaded == 2
     assert stats.posts_cached == 1

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import socket
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING
 from urllib.parse import quote
@@ -288,9 +288,15 @@ def test_cross_author_links_follow_only_completed_selected_pages(
     assert _snapshot(library.root) == before
 
 
+@pytest.mark.parametrize('old_title', [None, 'Урок\u00a01 👩\u200d💻', 'Урок\x851'])
 def test_all_render_repairs_forward_links_and_cycles_between_authors(
-    library: _Library, monkeypatch: pytest.MonkeyPatch
+    library: _Library, monkeypatch: pytest.MonkeyPatch, old_title: str | None
 ) -> None:
+    if old_title is not None:
+        name = library.writer.name.replace('Saved lesson', old_title)
+        assert name != library.writer.name
+        folder = library.writer.rename(library.writer.with_name(name))
+        library = replace(library, writer=folder)
     _link_saved_post(library.root, 'other', 'writer')
     _link_saved_post(library.root, 'writer', 'other')
     before = _snapshot(library.root, files_only=True)
