@@ -2,20 +2,71 @@
 
 ### Added
 
+- Downloads save small thumbnails for post images and locked teasers. Later runs fill missing thumbnails without downloading originals again; thumbnail failures warn once and preserve primary download results. Viewer thumbnail URLs fall back to local originals when needed.
+
+- Authored links between saved posts open local copies. Downloads resolve links to posts saved later in the same run; `render` and later downloads refresh processed pages when more targets become available. Viewer body links use local post routes.
+
+- `render [AUTHOR]` rebuilds saved post pages offline from complete records and current local media. It works without credentials or a search index and preserves media files and viewing marks.
+
+- `reindex` rebuilds the library search index from saved records without network access or credentials. It preserves posts, media and viewing marks, and supports `--cache-dir`.
+
+- Downloads update a disposable library search index after saving records. Index failures warn once per run and do not interrupt downloads; `--cache-dir` places the index on a separate local disk.
+
+- Downloads save Boosty video previews and locked-post teasers independently of content-type filters. Existing images are reused; missing ones are fetched again. Library cover selection follows the current post order and excludes removed media.
+
+- `download --restore-missing` restores locally deleted media still present in the creator's posts, respecting content filters. It works with single-post downloads and dry-run; the run summary reports remaining deleted media.
+
+- Downloads refresh the creator's details and reuse fresh avatars and covers. When an image expires, the downloader checks for updates without transferring unchanged bytes if the server supports it. Failed optional updates preserve saved data and do not stop post downloads.
+- Downloads record inaccessible posts separately for the library, including posts excluded by tags. Regaining access clears the observation; losing access preserves saved pages, media and viewing marks.
+
 - `download --exclude-tag TAG` skips posts matching any excluded tag name (case-insensitive); repeat the option for multiple tags. Works with `--post-url` and `--dry-run`
+
+### Changed
+
+- Dry-run includes page updates caused by local post links. Unchanged page bytes keep their modification time during downloads and offline rendering.
+
+- Saved video players show the stored preview when available and request metadata preload. The viewer body uses the same video markup.
+
+- Saved post pages use consistent spacing between paragraphs, including text inside lists. Line breaks within a paragraph remain distinct from paragraph boundaries.
+
+
+- BREAKING: v5 stores download state in each post's `post.json` and marks the library format. It refuses unmarked destinations containing older post folders before any download request or startup write. There is no automatic migration or adoption of v4 downloads or their cache; choose a separate destination and keep the old folder for posts no longer available on Boosty
+- BREAKING: Remove `clean-cache`. Use `reindex` to rebuild the disposable search index; saved post records, viewing marks and media are preserved
+- BREAKING: `--cache-dir PATH` now places one library-wide search index at `PATH/index.db`, without an author subdirectory. It no longer controls download state
+- Every saved `post.html` is built from the complete post record, including media saved on earlier runs and placeholders for media not downloaded yet. Content filters select media transfers, and changing filters on a later run adds to the same page
+- Post folders with non-breaking spaces or joined emoji support downloads, offline rendering and local links between saved posts.
+- `download --dry-run` shares preparation with real downloads: it reports new records, existing posts to update, unchanged posts, tag exclusions and the exact selected media work. Known bytes use current API sizes; videos with unknown sizes remain explicit
+- Dry-run creates or changes no local files, including config samples, caches, failure logs and debug logs. A missing config is an error; `--debug` prints preview diagnostics on the console and keeps any existing log file unchanged
 
 ### Fixed
 
+- Index preparation refuses an unknown `index.db` and suggests a separate `--cache-dir`. Invalid library records report the affected file and how to recover.
+- New media transfers reject empty output. Direct attachments with a positive expected size must match it before publication.
+- A failed offline render leaves changed pages eligible for repair on the next download.
+- When Boosty rejects a post link with HTTP 400, `download --post-url` asks for the full post URL.
+- Downloaded filenames, author folders and thumbnail records follow the same Windows device name rules on all platforms.
+- Interrupted downloads show partial results and pending page checks. Repeated post IDs in a blog listing are processed once in downloads and dry-run.
+
+- The saved-page theme switcher works when browser storage is unavailable, including inside the viewer's sandbox. In that case the choice applies only to the current page.
+
 - On Windows, saving a library record tolerates brief reader locks while preserving complete old or new contents
+- A failed media piece no longer causes completed pieces of the same type to download again. Each completion is saved separately, and an unavailable external video does not prevent retries for a different transient failure
+- Interrupted media transfers no longer leave incomplete files under their final names. Completed files can be recovered after interruption before the record update; filename collisions preserve existing files
+- External HLS recordings use strict segment downloads. Missing or empty segments fail the transfer. Recordings that require an unverifiable FFmpeg fallback are reported as unavailable. On Windows, failed transfers release temporary files so you can retry immediately.
+- Renaming a post on Boosty keeps its saved folder. Locally deleted media stays deleted, and author-removed media retains its saved history and local copies
 - Post folder names respect the 240-byte limit for long titles beginning with a Windows device name such as `CON.`
 - Attachment filenames use the same cleaning rules on Windows, Linux and macOS, including names with colons or backslashes. Unusually long extensions share the filename length budget
 - On Windows, a `.zip` attachment in `post.html` gets the archive icon like on Linux and macOS. Before, it got the generic file icon because Windows names the zip type differently
+- Saved lists keep link labels, formatting and destinations, including in nested items. Sync affected posts again to restore missing links while the posts are accessible.
 - The library index uses a pinned SQLite runtime with the WAL-reset fix for concurrent downloads and viewing. It works independently of the SQLite version supplied by Python.
 - Opening a post waits for SQLite to finish preparing shared memory when another process opens the same library.
 - Viewing a library during a download respects committed changes in the SQLite journal, including while SQLite copies pages into the main file.
 - Search finds words at the start of lists and headings even when the previous paragraph has no explicit break. Existing libraries rebuild the index once from saved posts.
 - If SQLite cannot open or initialize a new index file, downloads continue to a writable library and the unfinished file stays out of the cache.
 - Repeat downloads reuse unchanged access records and skip rebuilding search and media rows for posts already up to date.
+- If access expires during the first download, the saved body and available files still get an offline page. Existing pages are preserved.
+- The failure log distinguishes external videos that share a URL path without printing private query parameters.
+- Retries reuse the access observation from the last Boosty response.
 
 ## 4.3.0
 

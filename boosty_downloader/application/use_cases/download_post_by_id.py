@@ -4,13 +4,16 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from boosty_downloader.application.author_sync import refresh_author
 from boosty_downloader.application.filtering import has_excluded_tag
+from boosty_downloader.application.post_link_repair import repair_download_links
 from boosty_downloader.application.post_retry import (
     PostDownloadRetrier,
     PostOutcome,
 )
 from boosty_downloader.infrastructure.boosty_api.core.client import (
     BoostyAPIClient,
+    BoostyAPIInvalidPostReferenceError,
     BoostyAPINoPostError,
     BoostyAPIValidationError,
 )
@@ -63,32 +66,17 @@ class DownloadPostByIdUseCase:
 
     async def execute(self) -> PostOutcome:
         """Find and download the post; the caller turns the outcome into an exit code."""
-        self.context.progress_reporter.info(
-            f'Requesting the post with UUID: {self.post_id}...'
-        )
-        try:
-            post = await self.boosty_api.get_single_post(
-                self.context.author_name, self.post_id
-            )
-        except BoostyAPINoPostError:
-            self.context.progress_reporter.error(
-                'Failed to find and download the specified post.'
-            )
+        await refresh_author(self.boosty_api, self.context)
+        post = await self._request_post()
+        if post is None:
             return PostOutcome.failed
-        except BoostyAPIValidationError as e:
-            # The searched post exists but this client can't parse it -
-            # a misleading "not found" would hide the real problem.
-            self.context.progress_reporter.error(
-                format_skipped_post(
-                    SkippedPost(
-                        post_id=self.post_id, title='<unparsed>', errors=e.errors
-                    )
-                )
-            )
-            self.context.progress_reporter.error(
-                f'Please report this at {GITHUB_ISSUES_URL} '
-                'so the client can be updated.'
-            )
+
+        failed_posts: list[str] = []
+        if not await self._post_retrier.observe_access(post, failed_posts):
+            self.context.run_statistics.posts_failed += 1
+            summary = format_run_summary([], set(), failed_posts)
+            if summary:
+                self.context.progress_reporter.warn(summary)
             return PostOutcome.failed
 
         if has_excluded_tag(
@@ -110,6 +98,33 @@ class DownloadPostByIdUseCase:
 
         return await self._download_post(post)
 
+    async def _request_post(self) -> PostDTO | None:
+        reporter = self.context.progress_reporter
+        reporter.info(f'Requesting the post with UUID: {self.post_id}...')
+        try:
+            return await self.boosty_api.get_single_post(
+                self.context.author_name, self.post_id
+            )
+        except BoostyAPIInvalidPostReferenceError:
+            reporter.error(
+                'Boosty rejected the post link (HTTP 400). '
+                'Check the author and copy the full URL from the post page.'
+            )
+        except BoostyAPINoPostError:
+            reporter.error('Failed to find and download the specified post.')
+        except BoostyAPIValidationError as error:
+            self._report_unparsed_post(error)
+        return None
+
+    def _report_unparsed_post(self, error: BoostyAPIValidationError) -> None:
+        skipped = SkippedPost(
+            post_id=self.post_id, title='<unparsed>', errors=error.errors
+        )
+        self.context.progress_reporter.error(format_skipped_post(skipped))
+        self.context.progress_reporter.error(
+            f'Please report this at {GITHUB_ISSUES_URL} so the client can be updated.'
+        )
+
     async def _download_post(self, post: PostDTO) -> PostOutcome:
         """Download the found post and name how it went."""
         self.context.progress_reporter.success(
@@ -120,6 +135,7 @@ class DownloadPostByIdUseCase:
         if outcome is not PostOutcome.downloaded:
             self.context.run_statistics.posts_failed += 1
 
+        repair_download_links(self.context)
         summary = format_run_summary([], collect_unknown_content(post), failed_posts)
         if summary:
             self.context.progress_reporter.warn(summary)

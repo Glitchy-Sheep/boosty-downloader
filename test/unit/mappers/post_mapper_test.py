@@ -8,6 +8,7 @@ from boosty_downloader.application.mappers.post_mapper import (
     map_post_dto_to_domain,
 )
 from boosty_downloader.domain.content_types import DownloadContentTypeFilter
+from boosty_downloader.domain.post_data_chunks import PostDataChunkTextualList
 from boosty_downloader.infrastructure.boosty_api.models.post.base_post_data import (
     BoostyPostDataImageDTO,
 )
@@ -307,6 +308,57 @@ def test_list_with_unknown_style_keeps_its_items():
     assert len(result.post.post_data_chunks) == 1
     assert collect_unknown_content(post_dto) == {
         UnknownContent(path='data[0].style', raw='checklist')
+    }
+
+
+def test_link_in_list_is_mapped_and_only_unknown_elements_are_reported():
+    url = 'https://example.com/lesson'
+    parts = [
+        {'type': 'link', 'content': 'lesson', 'url': url, 'explicit': False},
+        {'type': 'custom', 'content': 'other'},
+    ]
+    chunk = BoostyPostDataListDTO.model_validate(
+        {'type': 'list', 'items': [{'data': parts}]}
+    )
+    post_dto = _make_post_dto([chunk])
+
+    result = map_post_dto_to_domain(
+        post_dto, preferred_video_quality=BoostyOkVideoType.medium
+    )
+
+    (mapped,) = result.post.post_data_chunks
+    assert isinstance(mapped, PostDataChunkTextualList)
+    (text_chunk,) = mapped.items[0].data
+    (fragment,) = text_chunk.text_fragments
+    assert (fragment.text, fragment.link_url) == ('lesson', url)
+    assert collect_unknown_content(post_dto) == {
+        UnknownContent(path='data[0].items[0].data[1].type', raw='custom')
+    }
+
+
+def test_incomplete_link_inside_list_is_reported_without_losing_the_post():
+    parts = [
+        {'type': 'link', 'content': '2026', 'explicit': True},
+        {'type': 'text', 'content': 'still here'},
+    ]
+    chunk = BoostyPostDataListDTO.model_validate(
+        {'type': 'list', 'items': [{'data': parts}]}
+    )
+    post_dto = _make_post_dto([chunk])
+
+    result = map_post_dto_to_domain(
+        post_dto, preferred_video_quality=BoostyOkVideoType.medium
+    )
+
+    (mapped,) = result.post.post_data_chunks
+    assert isinstance(mapped, PostDataChunkTextualList)
+    assert [
+        (fragment.text, fragment.link_url)
+        for item in mapped.items[0].data
+        for fragment in item.text_fragments
+    ] == [('2026', None), ('still here', None)]
+    assert collect_unknown_content(post_dto) == {
+        UnknownContent(path='data[0].items[0].data[0].type', raw='link')
     }
 
 

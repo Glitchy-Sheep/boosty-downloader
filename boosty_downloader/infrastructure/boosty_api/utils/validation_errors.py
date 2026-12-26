@@ -63,7 +63,7 @@ def format_run_summary(
                 f'     - {line}' for line in format_validation_errors(skipped.errors)
             )
     if unknown_content:
-        lines.append(' Unknown content (downloaded around, not lost):')
+        lines.append(' Unknown content may be missing from saved posts.')
         lines.extend(
             f'  - {item.path} = {item.raw!r}'
             for item in sorted(unknown_content, key=lambda u: (u.path, u.raw))

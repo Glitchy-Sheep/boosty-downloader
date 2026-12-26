@@ -1,11 +1,14 @@
 """The module with list representation of posts data"""
 
 from enum import Enum
-from typing import Annotated, Literal
+from typing import Annotated, Literal, TypeAlias
 
 from pydantic import Field
 
 from boosty_downloader.infrastructure.boosty_api.models.base import BoostyBaseDTO
+from boosty_downloader.infrastructure.boosty_api.models.post.post_data_types.post_data_link import (
+    BoostyPostDataLinkDTO,
+)
 from boosty_downloader.infrastructure.boosty_api.models.unknown_value import (
     UnknownValue,
 )
@@ -52,15 +55,20 @@ class BoostyPostDataListDataItemDTO(BoostyBaseDTO):
     content: str
 
 
+# A link must retain its URL before the tolerant text model accepts unknown types.
+_ListPart: TypeAlias = Annotated[
+    BoostyPostDataLinkDTO | BoostyPostDataListDataItemDTO,
+    Field(union_mode='left_to_right'),
+]
+
+
 class BoostyPostDataListItemDTO(BoostyBaseDTO):
     """Represents a single item in a list of post data chunks."""
 
     items: list['BoostyPostDataListItemDTO'] = Field(
         default_factory=list['BoostyPostDataListItemDTO']
     )
-    data: list[BoostyPostDataListDataItemDTO] = Field(
-        default_factory=list[BoostyPostDataListDataItemDTO]
-    )
+    data: list[_ListPart] = Field(default_factory=list[_ListPart])
 
 
 BoostyPostDataListItemDTO.model_rebuild()

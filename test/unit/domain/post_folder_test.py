@@ -50,6 +50,8 @@ def test_empty_title_falls_back_to_a_readable_name() -> None:
         (' \t\n', 'No title'),
         ('<>:"/\\|?*', 'untitled'),
         ('Cafe\u0301', 'Café'),
+        ('Урок\x851', 'Урок1'),
+        ('Урок\u00a01 👩\u200d💻', 'Урок\u00a01 👩\u200d💻'),
         ('CON', 'CON'),
     ],
 )
