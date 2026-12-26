@@ -3,7 +3,7 @@ import { join } from 'node:path'
 
 import type { Locator, Page } from '@playwright/test'
 
-import type { MediaItem } from '../src/library/model/api.gen'
+import type { MediaItem, PositionRequest } from '../src/library/model/api.gen'
 import { chooseKind } from './filter-controls'
 import {
   expect,
@@ -60,7 +60,7 @@ async function start(page: Page, id: string): Promise<Locator> {
   return audio
 }
 
-async function seekPostPlayer(page: Page, item: MediaItem, share: number): Promise<MediaItem> {
+async function postPlayer(page: Page, item: MediaItem): Promise<Locator> {
   const player = pane(page, 'posts')
     .locator(item.kind === 'videos' ? 'video' : 'audio')
     .first()
@@ -73,6 +73,11 @@ async function seekPostPlayer(page: Page, item: MediaItem, share: number): Promi
     }
   })
   await readyPlayer(player)
+  return player
+}
+
+async function seekPostPlayer(page: Page, item: MediaItem, share: number): Promise<MediaItem> {
+  const player = await postPlayer(page, item)
   const response = page.waitForResponse(
     (reply) =>
       reply.request().method() === 'PUT' &&
@@ -283,6 +288,39 @@ test('a broken track reports its failure and advances once to the next playable 
   await readyPlayer(audio)
   await expect.poll(() => audio.evaluate((element: HTMLMediaElement) => element.paused)).toBe(false)
   await expect(bar(page).getByRole('status')).toHaveCount(0)
+})
+
+test('post audio saves progress after a seek on the paused bar before its first autosave', async ({
+  page,
+  corpus,
+}) => {
+  const { first } = await audioFixture(page, corpus)
+  await openMedia(page, corpus, 'view=audio')
+  const lower = await start(page, first.id)
+  await bar(page).getByRole('link', { name: 'Media post 01' }).click()
+  const player = await postPlayer(page, first)
+  await player.evaluate((element: HTMLMediaElement) => element.play())
+  await expect.poll(() => lower.evaluate((element: HTMLMediaElement) => element.paused)).toBe(true)
+  const seek = page.waitForResponse(
+    (reply) =>
+      reply.request().method() === 'PUT' &&
+      reply.url().endsWith(`${API_PATH}/media/${encodeURIComponent(first.id)}/position`) &&
+      (reply.request().postDataJSON() as PositionRequest).seconds > 18,
+  )
+  await bar(page).getByRole('button', { name: 'Forward 15 seconds' }).click()
+  expect((await seek).ok()).toBe(true)
+  const time = () => player.evaluate((element: HTMLMediaElement) => element.currentTime)
+  await expect.poll(time).toBeGreaterThan((await time()) + 0.5)
+  const stopped = await player.evaluate((element: HTMLMediaElement) => {
+    element.pause()
+    return element.currentTime
+  })
+  await expect
+    .poll(async () => {
+      const data = await inventory(page, corpus, 'view=audio')
+      return data.items.find((item) => item.id === first.id)?.position_s
+    })
+    .toBeCloseTo(stopped, 1)
 })
 
 test('a post video pauses the bar and playing the bar pauses the post video', async ({
