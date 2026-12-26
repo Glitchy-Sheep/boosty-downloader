@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
-from concurrent.futures import ThreadPoolExecutor
+import socket
+import sys
+from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 from contextlib import closing
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta, timezone
 from importlib.metadata import version
+from multiprocessing import get_context
 from typing import TYPE_CHECKING
 from unittest.mock import Mock
 
@@ -29,7 +32,10 @@ from boosty_downloader.domain.stored_post import (
     StoredPost,
     TextBlock,
 )
-from boosty_downloader.infrastructure.library import _index_engine
+from boosty_downloader.infrastructure.library import (
+    _index_engine,
+    _index_ownership,
+)
 from boosty_downloader.infrastructure.library import index as index_module
 from boosty_downloader.infrastructure.library._index_engine import UnsafeIndexPathError
 from boosty_downloader.infrastructure.library._index_models import (
@@ -62,6 +68,7 @@ from boosty_downloader.infrastructure.library.post_store import JsonPostStore
 from boosty_downloader.infrastructure.library.sqlite_driver import dbapi2
 
 if TYPE_CHECKING:
+    from os import stat_result
     from pathlib import Path
 
     from sqlalchemy import RowMapping
@@ -380,6 +387,115 @@ def test_another_library_root_rebuilds_the_same_cache(
         LibraryIndex(library.root, index_path=index.path).status()
         is IndexStatus.incompatible
     )
+
+
+def test_partial_checkpoint_keeps_the_committed_index(
+    library: LibraryFixture, tmp_path: Path
+) -> None:
+    index = LibraryIndex(library.root)
+    index.ensure()
+    before = index.path.read_bytes()
+    with closing(dbapi2.connect(index.path, isolation_level=None)) as writer:
+        page_size = writer.execute('PRAGMA page_size').fetchone()[0]
+        title = 'New title' * page_size
+        writer.execute('UPDATE posts SET title=?', (title,))
+        wal = index.path.with_name('index.db-wal').read_bytes()
+    after = index.path.read_bytes()
+    assert len(after) > len(before)
+
+    # Page one advertises the new size while the added pages are still in WAL.
+    staged = LibraryIndex(library.root, index_path=tmp_path / 'index.db')
+    staged.path.write_bytes(after[:page_size] + before[page_size:])
+    staged.path.with_name('index.db-wal').write_bytes(wal)
+    assert staged.ensure() is IndexStatus.current
+    assert _post_rows(staged)[0]['title'] == title
+
+
+def _can_write_exclusively(path: Path) -> bool:
+    with closing(dbapi2.connect(path, timeout=0)) as writer:
+        try:
+            writer.execute('BEGIN EXCLUSIVE')
+        except dbapi2.OperationalError as error:
+            if 'database is locked' in str(error):
+                return False
+            raise
+        return True
+
+
+@pytest.mark.skipif(sys.platform == 'win32', reason='POSIX process-wide file locks')
+def test_ownership_check_preserves_other_connections_locks(
+    library: LibraryFixture,
+) -> None:
+    index = LibraryIndex(library.root)
+    index.ensure()
+    with closing(dbapi2.connect(index.path)) as db:
+        assert db.execute('PRAGMA journal_mode=DELETE').fetchone() == ('delete',)
+    with ProcessPoolExecutor(max_workers=1, mp_context=get_context('spawn')) as peer:
+        with index.connect():
+            assert index.status() is IndexStatus.current
+            assert not peer.submit(_can_write_exclusively, index.path).result(
+                timeout=15
+            )
+        assert peer.submit(_can_write_exclusively, index.path).result(timeout=15)
+
+
+def test_index_replaced_between_header_check_and_open_is_left_alone(
+    library: LibraryFixture, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    index = LibraryIndex(library.root)
+    index.ensure()
+    other = LibraryIndex(library.root, index_path=tmp_path / 'index.db')
+    other.ensure()
+    original = other.path.read_bytes()
+    check = _index_engine.check_physical_index
+
+    def swap(path: Path) -> stat_result:
+        identity = check(path)
+        other.path.replace(path)
+        return identity
+
+    monkeypatch.setattr(_index_engine, 'check_physical_index', swap)
+    with pytest.raises(UnsafeIndexPathError, match='replaced'):
+        index.remove_post('writer', POST_ID)
+    assert index.path.read_bytes() == original
+
+
+@pytest.mark.skipif(sys.platform == 'win32', reason='POSIX header reader')
+def test_header_reader_disconnect_prevents_recovery_and_allows_retry(
+    library: LibraryFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    index = LibraryIndex(library.root)
+    index.ensure()
+    before = index.path.stat()
+
+    def disconnect(channel: socket.socket, _data: bytes) -> None:
+        channel.shutdown(socket.SHUT_RDWR)
+
+    with monkeypatch.context() as broken:
+        broken.setattr(socket.socket, 'sendall', disconnect)
+        with pytest.raises(OperationalError):
+            index.ensure()
+    assert index.path.stat().st_ino == before.st_ino
+    assert index.ensure() is IndexStatus.current
+
+
+@pytest.mark.skipif(sys.platform == 'win32', reason='POSIX header reader')
+def test_interrupted_header_read_cannot_identify_a_different_file(
+    library: LibraryFixture, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    index = LibraryIndex(library.root)
+    index.ensure()
+    foreign = tmp_path / 'other.db'
+    foreign.write_bytes(b'Not a Boosty database')
+    with monkeypatch.context() as interrupt:
+        interrupt.setattr(
+            socket.socket, 'makefile', Mock(side_effect=KeyboardInterrupt)
+        )
+        with pytest.raises(KeyboardInterrupt):
+            _index_ownership.check_physical_index(index.path)
+    with pytest.raises(UnsafeIndexPathError):
+        _index_ownership.check_physical_index(foreign)
+    assert index.status() is IndexStatus.current
 
 
 def test_corrupt_index_is_rebuilt_without_canonical_changes(

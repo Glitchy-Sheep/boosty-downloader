@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from contextlib import closing
+import os
+from contextlib import ExitStack, closing
 from functools import cache
 from stat import S_ISDIR, S_ISREG
 from time import monotonic, sleep
@@ -154,8 +155,16 @@ def make_index_engine(path: Path, *, writable: bool) -> Engine:
     uri = f'{path.as_uri()}?mode={mode}'
 
     def open_index() -> dbapi2.Connection:
-        check_physical_index(path)
-        return dbapi2.connect(uri, uri=True, timeout=SQLITE_TIMEOUT_SECONDS)
+        identity = check_physical_index(path)
+        with ExitStack() as stack:
+            connection = dbapi2.connect(uri, uri=True, timeout=SQLITE_TIMEOUT_SECONDS)
+            stack.callback(connection.close)
+            current = _validate_file(path)
+            if current is None or not os.path.samestat(identity, current):
+                message = 'Index replaced during open. Retry preparation.'
+                raise UnsafeIndexPathError(message)
+            stack.pop_all()
+            return connection
 
     engine = create_engine(
         'sqlite+pysqlite://',
