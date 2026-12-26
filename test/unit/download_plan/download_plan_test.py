@@ -193,6 +193,7 @@ def test_content_filters_keep_new_record_and_limit_media(preparer: PostPreparer)
     assert plan.new_posts == 1
     assert plan.excluded_posts == 0
     assert plan.media == MediaCounts(files=1)
+    assert plan.known_bytes == 20
 
 
 def test_unselected_media_does_not_make_existing_post_complete(preparer: PostPreparer):
@@ -221,6 +222,7 @@ def test_text_only_and_unfinished_posts_still_need_new_records(preparer: PostPre
     assert plan.new_posts == 2
     assert plan.media == MediaCounts()
     assert plan.known_bytes == 0
+    assert plan.unknown_size_videos == 0
 
 
 def test_locked_posts_are_not_planned(preparer: PostPreparer):

@@ -118,6 +118,11 @@ async def test_reservation_precedes_transfer_and_after_move_supplies_actual_file
     reservations: list[str] = []
     progress: list[ExternalVideoDownloadStatus] = []
     owner_thread = get_ident()
+    progress_threads: set[int] = set()
+
+    def report(status: ExternalVideoDownloadStatus) -> None:
+        progress_threads.add(get_ident())
+        progress.append(status)
 
     def reserve(filename: str) -> MediaTarget:
         assert get_ident() == owner_thread
@@ -126,7 +131,7 @@ async def test_reservation_precedes_transfer_and_after_move_supplies_actual_file
         return _reserve(tmp_path, filename)
 
     result = await ExternalVideosDownloader().download_reserved_video(
-        URL, reserve, progress.append
+        URL, reserve, report
     )
 
     assert scenario.events == ['probe', 'reserve', 'transfer', 'reserve']
@@ -134,6 +139,7 @@ async def test_reservation_precedes_transfer_and_after_move_supplies_actual_file
     assert result.path == tmp_path / 'author/post/external_videos/A video.webm'
     assert result.path.read_bytes() == PAYLOAD
     assert result.size == len(PAYLOAD)
+    assert progress_threads == {owner_thread}
     assert progress[-1].delta_bytes == len(PAYLOAD)
     assert not scenario.outputs[0].parent.exists()
 
