@@ -243,6 +243,33 @@ def test_locked_only_remote_counters_do_not_invent_local_media(
     assert projected.downloaded_counts == dict.fromkeys(MediaKind, 0)
 
 
+def test_search_separates_headings_and_lists_but_keeps_inline_words(
+    saved_post: StoredPost,
+) -> None:
+    fragment = PostDataChunkText.TextFragment
+    item = ListItem(
+        [
+            TextBlock([fragment('Рецепт', link_url='https://example.org')]),
+            TextBlock([fragment('Состав', header_level=2), fragment('Тесто')]),
+        ]
+    )
+    saved_post.blocks = [
+        _text('Вступ'),
+        _text('ление'),
+        ListBlock([item]),
+        TextBlock([fragment('Шаг', header_level=1)]),
+        TextBlock(
+            [fragment('и', header_level=1), fragment('Подготовка', header_level=2)]
+        ),
+        _text('Замес'),
+    ]
+
+    projected = project_post(_source(saved_post))
+
+    assert projected.excerpt == 'Вступление Рецепт Состав Тесто Шаги Подготовка Замес'
+    assert projected.text_folded.split() == projected.excerpt.split()
+
+
 def test_plain_body_preserves_nested_lists_breaks_and_literal_user_markup(
     saved_post: StoredPost,
 ) -> None:

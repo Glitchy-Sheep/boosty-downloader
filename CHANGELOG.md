@@ -13,6 +13,7 @@
 - The library index uses a pinned SQLite runtime with the WAL-reset fix for concurrent downloads and viewing. It works independently of the SQLite version supplied by Python.
 - Opening a post waits for SQLite to finish preparing shared memory when another process opens the same library.
 - Viewing a library during a download respects committed changes in the SQLite journal, including while SQLite copies pages into the main file.
+- Search finds words at the start of lists and headings even when the previous paragraph has no explicit break. Existing libraries rebuild the index once from saved posts.
 - If SQLite cannot open or initialize a new index file, downloads continue to a writable library and the unfinished file stays out of the cache.
 
 ## 4.3.0

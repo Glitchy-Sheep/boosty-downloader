@@ -19,7 +19,7 @@ from boosty_downloader.domain.stored_post import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Iterable, Iterator
     from datetime import datetime
 
     from boosty_downloader.domain.library import PostAccess
@@ -31,7 +31,6 @@ if TYPE_CHECKING:
         MediaEntry,
         PostMetadata,
         StoredPost,
-        TextContent,
     )
     from boosty_downloader.infrastructure.library.index_sources import (
         AuthorSource,
@@ -210,32 +209,45 @@ def _current_counts(
 def _body_text(record: StoredPost | None) -> str:
     if record is None:
         return ''
-    return ''.join(_block_text(block) for block in record.blocks).strip()
+    return _plain_text(record.blocks).strip()
 
 
-def _block_text(block: Block) -> str:
-    match block:
-        case TextBlock() | ParagraphBreak():
-            return _text_content(block)
-        case ListBlock():
-            return '\n'.join(_list_item_text(item) for item in block.items) + '\n'
-        case MediaBlock():
-            return '\n'
+def _plain_text(blocks: Iterable[Block]) -> str:
+    """Keep inline words together and separate the paragraphs seen by readers."""
+    parts: list[str] = []
+    level = None
+    for block in blocks:
+        match block:
+            case TextBlock():
+                level = _append_text(parts, block, level)
+                continue
+            case ParagraphBreak():
+                parts.append('\n\n')
+            case ListBlock():
+                if level is not None:
+                    parts.append('\n')
+                parts.extend(_list_item_text(item) + '\n' for item in block.items)
+            case MediaBlock():
+                parts.append('\n')
+        level = None
+    return ''.join(parts)
 
 
-def _text_content(block: TextContent) -> str:
-    match block:
-        case ParagraphBreak():
-            return '\n\n'
-        case TextBlock():
-            return ''.join(
-                '\n' if isinstance(fragment, LineBreak) else fragment.text
-                for fragment in block.fragments
-            )
+def _append_text(parts: list[str], block: TextBlock, level: int | None) -> int | None:
+    for fragment in block.fragments:
+        if isinstance(fragment, LineBreak):
+            parts.append('\n')
+            level = None
+        elif fragment.text:
+            if level is not None and level != fragment.header_level:
+                parts.append('\n')
+            parts.append(fragment.text)
+            level = fragment.header_level
+    return level
 
 
 def _list_item_text(item: ListItem) -> str:
-    own_text = ''.join(_text_content(block) for block in item.data)
+    own_text = _plain_text(item.data)
     return '\n'.join(
         [own_text, *(_list_item_text(nested) for nested in item.nested_items)]
     )

@@ -22,6 +22,8 @@ from boosty_downloader.domain.library_marks import PlaybackPosition, PostMarks
 from boosty_downloader.domain.post_data_chunks import PostDataChunkText
 from boosty_downloader.domain.stored_post import (
     AuthorInfo,
+    ListBlock,
+    ListItem,
     LockedPost,
     MediaBlock,
     MediaEntry,
@@ -903,6 +905,30 @@ def test_prior_search_projection_rebuilds_without_changing_canonical_records(
             text('SELECT title, original_title FROM posts_fts')
         ).one() == ('a b', 'a b')
         assert connection.scalar(select(IndexPost.title)) == original
+    assert _canonical_snapshot(library.root) == before
+
+
+def test_index_rebuild_restores_the_first_list_word_after_inline_text(
+    library: LibraryFixture,
+) -> None:
+    fragment = PostDataChunkText.TextFragment
+    library.record.blocks = [
+        TextBlock([fragment('Вступление')]),
+        ListBlock([ListItem([TextBlock([fragment('Рецепт')])])]),
+    ]
+    library.store.save_post(library.folder, library.record)
+    index = LibraryIndex(library.root)
+    index.ensure()
+    before = _canonical_snapshot(library.root)
+    with closing(dbapi2.connect(index.path)) as db, db:
+        db.execute('UPDATE meta SET schema_version=6')
+        db.execute("UPDATE posts_fts SET body='вступлениерецепт'")
+
+    assert index.ensure() is IndexStatus.incompatible
+    with index.connect() as connection:
+        matches = text('SELECT count(*) FROM posts_fts WHERE posts_fts MATCH :query')
+        assert connection.scalar(matches, {'query': 'рецепт'}) == 1
+        assert connection.scalar(matches, {'query': 'вступлениерецепт'}) == 0
     assert _canonical_snapshot(library.root) == before
 
 

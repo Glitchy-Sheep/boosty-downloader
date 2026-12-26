@@ -71,7 +71,7 @@ if TYPE_CHECKING:
     )
 
 INDEX_FILENAME: Final = 'index.db'
-INDEX_SCHEMA_VERSION: Final = 6
+INDEX_SCHEMA_VERSION: Final = 7
 _POST_BATCH_SIZE: Final = 100
 _META_ROW_ID: Final = 1
 _FTS_CREATE_SQL: Final = (
