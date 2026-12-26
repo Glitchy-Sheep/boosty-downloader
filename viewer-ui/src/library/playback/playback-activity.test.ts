@@ -170,31 +170,114 @@ test('further playing progress is newer activity than a seek on another paused c
   expect(save).toHaveBeenCalledTimes(2)
 })
 
-test('late metadata cannot give an abandoned player new playback activity', async () => {
+test.each(['pause', 'timer', 'pagehide'])(
+  'playback advanced after a seek on a paused copy is saved on %s before the first autosave',
+  async (flush) => {
+    const writer = createPlaybackWriter()
+    const save = vi.fn<SavePosition>().mockResolvedValue(undefined)
+    const playing = bind(writer, save)
+    const paused = bind(writer, save)
+    setPlaying(playing)
+    playing.currentTime = 2
+    paused.currentTime = 44
+    fireEvent.seeked(paused)
+    await vi.advanceTimersByTimeAsync(0)
+    playing.currentTime = 4
+    if (flush === 'pause') playing.pause()
+    if (flush === 'pagehide') fireEvent(window, new Event('pagehide'))
+    await vi.advanceTimersByTimeAsync(flush === 'timer' ? 5000 : 0)
+    expect(save.mock.calls.map((call) => call[1].seconds)).toEqual([44, 4])
+  },
+)
+
+test.each([0, 5000])(
+  'a stale pause cannot overwrite a newer seek after %i ms of playback',
+  async (elapsed) => {
+    const writer = createPlaybackWriter()
+    const save = vi.fn<SavePosition>().mockResolvedValue(undefined)
+    const playing = bind(writer, save)
+    const paused = bind(writer, save)
+    setPlaying(playing)
+    playing.currentTime = 2
+    await vi.advanceTimersByTimeAsync(elapsed)
+    playing.currentTime = 3
+    paused.currentTime = 44
+    fireEvent.seeked(paused)
+    playing.pause()
+    fireEvent(window, new Event('pagehide'))
+    await vi.advanceTimersByTimeAsync(0)
+    expect(save.mock.calls.map((call) => call[1].seconds)).toEqual(elapsed ? [2, 44] : [44])
+  },
+)
+
+test('a second seek supersedes progress made since the first seek', async () => {
   const writer = createPlaybackWriter()
   const save = vi.fn<SavePosition>().mockResolvedValue(undefined)
-  const old = nativePlayer(document.body, 'audio')
-  Object.defineProperties(old, {
-    readyState: { configurable: true, value: 0 },
-    duration: { configurable: true, value: Number.NaN },
-  })
-  const cleanup = attachPostPlayback(
-    old,
-    playbackItem(),
-    save,
-    undefined,
-    writer.activity(identity),
-  )
-  setPlaying(old)
-  old.pause()
-  const current = bind(writer, vi.fn<SavePosition>().mockResolvedValue(undefined))
-  setPlaying(current)
-  Object.defineProperty(old, 'duration', { configurable: true, value: 120 })
-  fireEvent.loadedMetadata(old)
-  cleanup()
+  const playing = bind(writer, save)
+  const paused = bind(writer, save)
+  setPlaying(playing)
+  playing.currentTime = 14
+  paused.currentTime = 44
+  fireEvent.seeked(paused)
+  playing.currentTime = 15
+  paused.currentTime = 55
+  fireEvent.seeked(paused)
+  playing.pause()
   await vi.advanceTimersByTimeAsync(0)
-  expect(save).not.toHaveBeenCalled()
+  expect(save.mock.calls.map((call) => call[1].seconds)).toEqual([44, 55])
 })
+
+test.each(['seek', 'restart'])(
+  'a late %s completion does not override a newer seek',
+  async (action) => {
+    const writer = createPlaybackWriter()
+    const save = vi.fn<SavePosition>().mockResolvedValue(undefined)
+    const first = bind(writer, save)
+    const second = bind(writer, save)
+    if (action === 'restart') {
+      fireEvent.click(document.querySelector('button')!)
+    } else {
+      first.currentTime = 26
+      fireEvent.seeking(first)
+    }
+    second.currentTime = 44
+    fireEvent.seeked(second)
+    fireEvent.seeked(first)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(save.mock.calls.map((call) => call[1].seconds)).toEqual(
+      action === 'restart' ? [0, 44] : [44],
+    )
+  },
+)
+
+test.each([true, false])(
+  'late metadata cannot reclaim a superseded player, paused=%s',
+  async (pause) => {
+    const writer = createPlaybackWriter()
+    const save = vi.fn<SavePosition>().mockResolvedValue(undefined)
+    const old = nativePlayer(document.body, 'audio')
+    Object.defineProperties(old, {
+      readyState: { configurable: true, value: 0 },
+      duration: { configurable: true, value: Number.NaN },
+    })
+    const cleanup = attachPostPlayback(
+      old,
+      playbackItem(),
+      save,
+      undefined,
+      writer.activity(identity),
+    )
+    setPlaying(old)
+    if (pause) old.pause()
+    const current = bind(writer, vi.fn<SavePosition>().mockResolvedValue(undefined))
+    setPlaying(current)
+    Object.defineProperty(old, 'duration', { configurable: true, value: 120 })
+    fireEvent.loadedMetadata(old)
+    cleanup()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(save).not.toHaveBeenCalled()
+  },
+)
 
 test('late metadata cannot reclaim a completed seek from a newer player', async () => {
   const writer = createPlaybackWriter()

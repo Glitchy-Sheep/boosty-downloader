@@ -8,7 +8,7 @@ import type { PlaybackActivity, SavePosition } from '@/library/playback/playback
 
 const SAVE_INTERVAL_MS = 5_000
 type PositionAttempt = { position: PositionRequest; failed: boolean }
-type InitialSeekState = 'none' | 'pending' | 'completed'
+type SeekState = 'none' | 'pending' | 'completed'
 
 function samePosition(left: PositionRequest, right: PositionRequest): boolean {
   return left.seconds === right.seconds && left.duration === right.duration
@@ -32,14 +32,19 @@ export function attachPostPlayback(
   let active = true
   let initialized = false
   let hasActivity = false
-  let initialSeek: InitialSeekState = 'none'
-  let initialPosition = 0
-  let resumeSeekPending = false
+  let seek: SeekState = 'none'
+  let automaticSeek: number | undefined
   let latestSave = 0
   let interval: ReturnType<typeof setInterval> | undefined
   let resumeNote: HTMLDivElement | undefined
   let errorNote: HTMLDivElement | undefined
   let latestAttempt: PositionAttempt | undefined
+  let supersededAt: number | undefined
+
+  const rememberPlayback = (): void => {
+    // Only playback that advances after another player takes over is newer.
+    supersededAt = element.paused || element.ended ? undefined : element.currentTime
+  }
 
   const stopTimer = (): void => {
     clearInterval(interval)
@@ -73,9 +78,8 @@ export function attachPostPlayback(
       if (!previous.failed || superseded) return
     }
     if (activity && !activity.owns()) {
-      if (!previous || previous.position.seconds === position.seconds) return
-      // Further playback is new activity; an unchanged paused retry cannot reclaim it.
-      activity.claim()
+      if (supersededAt === undefined || position.seconds <= supersededAt) return
+      activity.claim(rememberPlayback)
     }
     const attempt = { position, failed: false }
     latestAttempt = attempt
@@ -86,35 +90,32 @@ export function attachPostPlayback(
     observeSave(request)
   }
 
-  const startOver = (): void => {
-    activity?.claim()
-    element.currentTime = 0
+  const claim = (): void => {
+    activity?.claim(rememberPlayback)
     hasActivity = true
     latestAttempt = undefined
-    initialPosition = 0
-    resumeSeekPending = false
+  }
+
+  const startOver = (): void => {
+    claim()
+    automaticSeek = 0
+    element.currentTime = 0
     resumeNote?.remove()
     resumeNote = undefined
     save()
   }
 
-  const finishSeek = (): void => {
-    hasActivity = true
-    activity?.claim()
-    latestAttempt = undefined
-    if (element.paused) save()
-  }
-
   const initialize = (): void => {
     if (initialized || !Number.isFinite(element.duration) || element.duration <= 0) return
     initialized = true
-    if (initialSeek !== 'none') {
-      if (initialSeek === 'completed' && element.paused) save()
+    if (seek !== 'none') {
+      if (seek === 'completed' && element.paused) save()
       return
     }
-    initialPosition = resumeAt(item, element.duration)
+    const initialPosition = resumeAt(item, element.duration)
     if (!initialPosition) return
-    resumeSeekPending = true
+    automaticSeek = initialPosition
+    if (supersededAt !== undefined) supersededAt = initialPosition
     element.currentTime = initialPosition
     resumeNote = generatedNote('resume-note')
     resumeNote.append(`Resumed at ${formatPlaybackTime(initialPosition)} `)
@@ -127,9 +128,7 @@ export function attachPostPlayback(
   }
 
   const onPlay = (): void => {
-    activity?.claim()
-    hasActivity = true
-    latestAttempt = undefined
+    claim()
     stopTimer()
     interval = setInterval(() => {
       if (!element.paused && !element.ended) save()
@@ -140,19 +139,17 @@ export function attachPostPlayback(
     save()
   }
   const onSeeking = (): void => {
-    if (!initialized) initialSeek = 'pending'
+    if (element.currentTime === automaticSeek) return
+    // The user's seek starts here. Its completion may follow a newer seek elsewhere.
+    seek = 'pending'
+    claim()
   }
   const onSeeked = (): void => {
-    if (!initialized) {
-      initialSeek = 'completed'
-      finishSeek()
-      return
-    }
-    if (resumeSeekPending) {
-      resumeSeekPending = false
-      if (element.currentTime === initialPosition) return
-    }
-    finishSeek()
+    const automatic = element.currentTime === automaticSeek
+    automaticSeek = undefined
+    if (!automatic && seek !== 'pending') claim()
+    seek = 'completed'
+    if (!automatic && element.paused) save()
   }
   const onHidden = (): void => {
     if (document.visibilityState === 'hidden') save()
