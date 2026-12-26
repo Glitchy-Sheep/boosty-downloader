@@ -4,7 +4,7 @@ import { useLayoutEffect, useRef, useState, type RefObject } from 'react'
 
 import { filterSummary } from '@/features/filters'
 import { useBulkMarks, type BulkMarkSelection } from '@/features/timeline/hooks/use-bulk-marks'
-import { countMarkChanges } from '@/library/marks/post-marks'
+import { wouldChangeSeen } from '@/library/marks/post-marks'
 import type { BulkMarksProgressResponse, PostFilters, PostList } from '@/library/model/api.gen'
 import { toPostFilters, type Filters } from '@/library/model/filters'
 import { formatCount, plural } from '@/library/ui/format'
@@ -32,7 +32,7 @@ const BUTTON =
 const MENU_ITEM =
   'cursor-default rounded-sm px-2.5 py-2 text-[13px] outline-none data-highlighted:bg-muted data-highlighted:text-primary data-disabled:opacity-50'
 
-/** Bulk actions keep the confirmed filters while the reader continues browsing. */
+/** Keep the same posts through confirmation, background sync and retries. */
 export function BulkMarks({
   author,
   filters,
@@ -63,16 +63,21 @@ export function BulkMarks({
   }, [dialogKind])
 
   const showOperation = (): void => setDialog({ kind: 'operation' })
-  const choose = (seen: boolean, changeCount: number): void => {
-    const selection = { author, filters: toPostFilters(filters), seen, changeCount }
-    setDialog({ kind: 'confirmation', selection, remainingCount: changeCount, repair: false })
+  const choose = (seen: boolean, postIds: string[]): void => {
+    const selection = { author, filters: toPostFilters(filters), seen, postIds }
+    setDialog({ kind: 'confirmation', selection, remainingCount: postIds.length, repair: false })
   }
   const retry = (): void => {
     const selection = bulk.operation?.selection
     if (!selection) return
     const sameFilters = JSON.stringify(selection.filters) === JSON.stringify(toPostFilters(filters))
-    const remainingCount =
-      !disabled && posts && sameFilters ? countMarkChanges(posts.rows, selection.seen) : null
+    let remainingCount = null
+    if (!disabled && posts && sameFilters) {
+      const confirmed = new Set(selection.postIds)
+      remainingCount = posts.rows.filter(
+        (row) => confirmed.has(row.id) && wouldChangeSeen(row, selection.seen),
+      ).length
+    }
     setDialog({ kind: 'confirmation', selection, remainingCount, repair: true })
   }
   const confirm = (): void => {
@@ -153,7 +158,7 @@ type BulkMarksMenuProps = {
   posts: PostList | undefined
   disabled: boolean
   operation: BulkController['operation']
-  onChoose: (seen: boolean, count: number) => void
+  onChoose: (seen: boolean, postIds: string[]) => void
   onShowOperation: () => void
   onCloseAutoFocus: (event: Event) => void
 }
@@ -171,13 +176,14 @@ function BulkMarksMenu({
   const [menuOpen, setMenuOpen] = useState(false)
   if (!active && menuOpen) setMenuOpen(false)
   const rows = posts?.rows ?? []
-  const seenCount = countMarkChanges(rows, true)
-  const unseenCount = countMarkChanges(rows, false)
+  const canMarkSeen = rows.some((row) => wouldChangeSeen(row, true))
+  const canMarkUnseen = rows.some((row) => wouldChangeSeen(row, false))
   const unavailable = disabled || !posts
 
   const choose = (seen: boolean): void => {
-    const count = seen ? seenCount : unseenCount
-    if (!unavailable && count > 0) onChoose(seen, count)
+    if (unavailable) return
+    const ids = rows.filter((row) => wouldChangeSeen(row, seen)).map((row) => row.id)
+    if (ids.length > 0) onChoose(seen, ids)
   }
 
   return (
@@ -188,7 +194,7 @@ function BulkMarksMenu({
           type="button"
           className={BUTTON}
           aria-label="Mark posts"
-          disabled={(unavailable || seenCount + unseenCount === 0) && !operation}
+          disabled={(unavailable || (!canMarkSeen && !canMarkUnseen)) && !operation}
         >
           <CheckCheck aria-hidden="true" className="size-3.5" />
           {operation?.status === 'error' ? 'Marking failed' : 'Mark all'}
@@ -204,14 +210,14 @@ function BulkMarksMenu({
           className="z-40 min-w-48 rounded-lg border bg-popover p-1 text-popover-foreground shadow-lg"
         >
           <DropdownMenu.Item
-            disabled={unavailable || seenCount === 0}
+            disabled={unavailable || !canMarkSeen}
             className={MENU_ITEM}
             onSelect={() => choose(true)}
           >
             Mark all as seen
           </DropdownMenu.Item>
           <DropdownMenu.Item
-            disabled={unavailable || unseenCount === 0}
+            disabled={unavailable || !canMarkUnseen}
             className={MENU_ITEM}
             onSelect={() => choose(false)}
           >
@@ -253,13 +259,13 @@ function ConfirmationView({
       </Dialog.Title>
       <Dialog.Description className="mt-2 text-sm leading-relaxed text-muted-foreground">
         {repair
-          ? 'Retry the original filters. Completed changes are kept.'
-          : 'This applies to the selected filters. Locked posts keep their marks.'}
+          ? 'Retry only the original posts. Completed changes are kept.'
+          : 'Locked posts and posts added after this dialog opened keep their marks.'}
       </Dialog.Description>
       {remainingCount === null && (
         <p className="mt-3 text-sm text-muted-foreground">
           The remaining count is unavailable. You originally confirmed{' '}
-          {plural(selection.changeCount, 'post')}.
+          {plural(selection.postIds.length, 'post')}.
         </p>
       )}
       <FilterSummary filters={selection.filters} />
@@ -310,7 +316,7 @@ function OperationView({
       </Dialog.Title>
       <Dialog.Description className="mt-2 text-sm leading-relaxed text-muted-foreground">
         {operation?.status === 'error'
-          ? 'Completed changes were kept. You can retry the same filters.'
+          ? 'Completed changes were kept. You can retry the same posts.'
           : 'Closing this window does not cancel changes already being saved.'}
       </Dialog.Description>
       {bulk.pending && <ProgressView bulk={bulk} />}

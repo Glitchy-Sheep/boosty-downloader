@@ -5,7 +5,7 @@ import { afterEach, expect, test, vi } from 'vitest'
 
 import { BulkMarks } from '@/features/timeline/bulk-marks'
 import { createQueryClient } from '@/library/data/queries'
-import type { PostList } from '@/library/model/api.gen'
+import type { ConfirmedBulkMarksRequest, PostList } from '@/library/model/api.gen'
 import { toPostFilters, type Filters } from '@/library/model/filters'
 import { savedRow } from '@/test/post-fixtures'
 import { TabActive } from '@/ui-kit/tab-activity'
@@ -21,6 +21,11 @@ const listing: PostList = {
   ],
   months: [{ month: '2026-01', count: 4 }],
   total: 4,
+}
+
+function confirmedIds(request: RequestInit): string[] {
+  if (typeof request.body !== 'string') throw new Error('Expected a JSON body')
+  return (JSON.parse(request.body) as ConfirmedBulkMarksRequest).post_ids
 }
 
 function pendingResponse() {
@@ -114,7 +119,11 @@ test('preserves the confirmed filters, reports processed separately, and accepts
       ([, init]) => (init as RequestInit | undefined)?.method === 'POST',
     )?.[1],
   ).toMatchObject({
-    body: JSON.stringify({ filters: toPostFilters({ tag: 'stream' }), seen: true }),
+    body: JSON.stringify({
+      filters: toPostFilters({ tag: 'stream' }),
+      seen: true,
+      post_ids: ['unseen', 'updated'],
+    }),
   })
   pending.resolve(Response.json({ count: 1 }))
   expect(await screen.findByText('Marked 1 post as seen.')).toBeVisible()
@@ -214,41 +223,76 @@ test('an inactive or unavailable progress response never claims completion', asy
   client.clear()
 })
 
-test('failure retry permits a zero-change repair and retains the original scope', async () => {
-  let writes = 0
-  vi.stubGlobal(
-    'fetch',
-    vi.fn().mockImplementation(async (_url: string, init?: RequestInit) => {
-      if (init?.method !== 'POST')
-        return Response.json({ active: false, total: null, completed: 0, changed: 0 })
-      writes += 1
-      if (writes === 1)
-        return Response.json(
-          { error: { code: 'write_failed', message: 'Index failed.' } },
-          { status: 409 },
-        )
-      return Response.json({ count: 0 })
-    }),
-  )
-  const { client, props, element, rerender, unmount } = setup()
-  await choose()
-  fireEvent.click(screen.getByRole('button', { name: 'Mark as seen' }))
-  expect(await screen.findByRole('alert')).toHaveTextContent('Index failed.')
-  const saved = {
-    ...listing,
-    rows: listing.rows.map((row) => ({ ...row, seen: true, updated: false })),
-  }
-  rerender(element({ ...props, posts: saved }))
-  fireEvent.click(screen.getByRole('button', { name: 'Retry marking' }))
-  expect(screen.getByRole('heading')).toHaveTextContent('Mark 0 posts as seen?')
-  expect(screen.getByRole('dialog')).toHaveFocus()
-  expect(screen.getByRole('button', { name: 'Mark as seen' })).toBeEnabled()
-  fireEvent.click(screen.getByRole('button', { name: 'Mark as seen' }))
-  expect(await screen.findByText('Marked 0 posts as seen.')).toBeVisible()
-  expect(writes).toBe(2)
-  unmount()
-  client.clear()
-})
+test.each([true, false])(
+  'keeps the original IDs when a row is replaced before confirming seen=%s',
+  async (seen) => {
+    const writes: string[][] = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (_url: string, init?: RequestInit) => {
+        if (init?.method !== 'POST') return Response.json({ active: false })
+        writes.push(confirmedIds(init))
+        return Response.json({ count: 1 })
+      }),
+    )
+    const { client, props, element, rerender, unmount } = setup()
+    await choose(seen)
+    const rows = listing.rows.map((row) => (row.id === 'updated' ? { ...row, id: 'later' } : row))
+    rerender(element({ ...props, posts: { ...listing, rows } }))
+    fireEvent.click(screen.getByRole('button', { name: seen ? 'Mark as seen' : 'Mark as unseen' }))
+    await screen.findByText(/Marked 1 post as/)
+    expect(writes).toEqual([[seen ? 'unseen' : 'seen', 'updated']])
+    unmount()
+    client.clear()
+  },
+)
+
+test.each([
+  { added: false, remaining: 0, label: '0 posts' },
+  { added: true, remaining: 0, label: '0 posts' },
+  { added: true, remaining: 1, label: '1 post' },
+])(
+  'retry keeps the original IDs with $remaining remaining and added=$added',
+  async ({ added, remaining, label }) => {
+    const writes: string[][] = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockImplementation(async (_url: string, init?: RequestInit) => {
+        if (init?.method !== 'POST')
+          return Response.json({ active: false, total: null, completed: 0, changed: 0 })
+        writes.push(confirmedIds(init))
+        if (writes.length === 1)
+          return Response.json(
+            { error: { code: 'write_failed', message: 'Index failed.' } },
+            { status: 409 },
+          )
+        return Response.json({ count: remaining })
+      }),
+    )
+    const { client, props, element, rerender, unmount } = setup()
+    await choose()
+    fireEvent.click(screen.getByRole('button', { name: 'Mark as seen' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Index failed.')
+    const rows = listing.rows.map((row) =>
+      row.id === 'updated' && remaining === 1 ? row : { ...row, seen: true, updated: false },
+    )
+    if (added) rows.push({ ...savedRow, id: 'later', seen: false, updated: false })
+    const saved = { ...listing, rows, total: rows.length }
+    rerender(element({ ...props, posts: saved }))
+    fireEvent.click(screen.getByRole('button', { name: 'Retry marking' }))
+    expect(screen.getByRole('heading')).toHaveTextContent(`Mark ${label} as seen?`)
+    expect(screen.getByRole('dialog')).toHaveFocus()
+    expect(screen.getByRole('button', { name: 'Mark as seen' })).toBeEnabled()
+    fireEvent.click(screen.getByRole('button', { name: 'Mark as seen' }))
+    expect(await screen.findByText(`Marked ${label} as seen.`)).toBeVisible()
+    expect(writes).toEqual([
+      ['unseen', 'updated'],
+      ['unseen', 'updated'],
+    ])
+    unmount()
+    client.clear()
+  },
+)
 
 test('retry never invents a remaining count from another or unavailable filtered list', async () => {
   const request = vi

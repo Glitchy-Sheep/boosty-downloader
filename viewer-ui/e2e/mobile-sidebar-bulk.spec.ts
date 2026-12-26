@@ -1,4 +1,7 @@
-import type { BulkMarksProgressResponse, BulkMarksRequest } from '../src/library/model/api.gen'
+import type {
+  BulkMarksProgressResponse,
+  ConfirmedBulkMarksRequest,
+} from '../src/library/model/api.gen'
 import { expect, test } from './marks-fixtures'
 import {
   closeMobileSidebar,
@@ -30,18 +33,18 @@ for (const colorScheme of ['dark', 'light'] as const) {
       const held = new Promise<void>((resolve) => {
         release = resolve
       })
-      let requested: BulkMarksRequest | undefined
+      let requested: ConfirmedBulkMarksRequest | undefined
       let writes = 0
       const progress: BulkMarksProgressResponse = {
         active: true,
-        total: 4,
+        total: 3,
         completed: 2,
         changed: 1,
       }
       await page.route(`**${API}/marks/progress`, (route) => route.fulfill({ json: progress }))
       await page.route(`**${API}/marks`, async (route) => {
         writes += 1
-        requested = route.request().postDataJSON() as BulkMarksRequest
+        requested = route.request().postDataJSON() as ConfirmedBulkMarksRequest
         await held
         if (outcome === 'success') await route.continue()
         else
@@ -78,9 +81,10 @@ for (const colorScheme of ['dark', 'light'] as const) {
         await sheet(page)
           .getByRole('button', { name: 'Show marking progress', exact: true })
           .click()
-        await expect(operation).toContainText('2 of 4 posts processed')
+        await expect(operation).toContainText('2 of 3 posts processed')
         await expect(operation).toContainText('1 post changed')
         expect(requested).toMatchObject({ seen: true, filters: { tag: 'stream', unseen: false } })
+        expect(requested?.post_ids).toHaveLength(3)
         const bounds = await operation.evaluate((element) => {
           const box = element.getBoundingClientRect()
           return {
@@ -111,7 +115,7 @@ for (const colorScheme of ['dark', 'light'] as const) {
         await sheet(page)
           .getByRole('button', { name: 'Show marking progress', exact: true })
           .click()
-        await expect(operation).toContainText('2 of 4 posts processed')
+        await expect(operation).toContainText('2 of 3 posts processed')
         await page.keyboard.press('Escape')
         await expect(operation).toHaveCount(0)
         await expect(sheet(page)).toBeVisible()

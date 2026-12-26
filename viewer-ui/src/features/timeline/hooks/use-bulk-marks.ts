@@ -22,7 +22,7 @@ export type BulkMarkSelection = {
   author: string
   filters: PostFilters
   seen: boolean
-  changeCount: number
+  postIds: string[]
 }
 
 type BulkMarkOperation = {
@@ -112,12 +112,15 @@ export function useBulkMarks(author: string) {
     refetchInterval: pending ? PROGRESS_INTERVAL_MS : false,
   })
   const writer = useMarkWriter(author, mutationKey, (selection: BulkMarkSelection) =>
-    setSeenMany(selection.author, { filters: selection.filters, seen: selection.seen }),
+    setSeenMany(selection.author, {
+      filters: selection.filters,
+      seen: selection.seen,
+      post_ids: selection.postIds,
+    }),
   )
 
   return {
-    start: (selection: BulkMarkSelection) =>
-      writer.start({ ...selection, filters: structuredClone(selection.filters) }),
+    start: (selection: BulkMarkSelection) => writer.start(structuredClone(selection)),
     blocked: writer.blocked,
     pending,
     operation,
