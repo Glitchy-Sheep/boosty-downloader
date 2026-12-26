@@ -249,6 +249,12 @@ class BulkMarksRequest(_APIModel):
     filters: PostFilters
 
 
+class ConfirmedBulkMarksRequest(BulkMarksRequest):
+    """Limit a filtered update to the posts shown in the confirmation."""
+
+    post_ids: _Choices[_Text]
+
+
 class BulkMarksResult(_APIModel):
     """Number of posts whose seen mark changed."""
 

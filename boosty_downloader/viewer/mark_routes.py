@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, TypeVar
+from typing import TYPE_CHECKING, Final, TypeVar
 
 from aiohttp import web
 from pydantic import TypeAdapter
@@ -26,7 +26,9 @@ if TYPE_CHECKING:
 
 _Result = TypeVar('_Result')
 _MARK_REQUEST = TypeAdapter(api.MarkRequest)
-_BULK_REQUEST = TypeAdapter(api.BulkMarksRequest)
+# A confirmed list of 100,000 UUIDs fits in 4 MiB.
+_BULK_BODY_LIMIT: Final = 4 * 1024 * 1024
+_BULK_REQUEST = TypeAdapter(api.ConfirmedBulkMarksRequest | api.BulkMarksRequest)
 _SELECTION_REQUEST = TypeAdapter(api.SelectionRequest)
 _UNDO_REQUEST = TypeAdapter(api.UndoRequest)
 _POSITION_REQUEST = TypeAdapter(api.PositionRequest)
@@ -83,13 +85,21 @@ class MarkRoutes:
         )
 
     async def bulk(self, request: web.Request) -> web.Response:
-        body = await read_body(request, _BULK_REQUEST)
+        body = await read_body(
+            request.clone(client_max_size=_BULK_BODY_LIMIT), _BULK_REQUEST
+        )
+        post_ids = (
+            frozenset(body.post_ids)
+            if isinstance(body, api.ConfirmedBulkMarksRequest)
+            else None
+        )
         author = _author_name(request)
         count = await self._run_bulk(
             author,
             lambda progress: self.reader.set_seen_many(
                 author,
                 library_post_filters(body.filters),
+                post_ids=post_ids,
                 seen=body.seen,
                 progress=progress,
             ),

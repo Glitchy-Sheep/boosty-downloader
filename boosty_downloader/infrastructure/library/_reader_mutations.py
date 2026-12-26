@@ -2,13 +2,15 @@
 
 from __future__ import annotations
 
+import json
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from functools import partial
 from pathlib import PurePosixPath
-from typing import TYPE_CHECKING, Final, cast
+from typing import TYPE_CHECKING, cast
 
+from sqlalchemy import func, select
 from sqlalchemy.exc import SQLAlchemyError
 
 from boosty_downloader.domain.library import LibraryPostDetails, PostAccess, PostFilters
@@ -58,7 +60,7 @@ from boosty_downloader.infrastructure.library.post_marks import VIEWER_RECORD_FI
 from boosty_downloader.infrastructure.library.sqlite_driver import dbapi2
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Generator, Iterator, Mapping
+    from collections.abc import Callable, Generator, Mapping
     from pathlib import Path
 
     from sqlalchemy import Connection, Select
@@ -73,8 +75,11 @@ if TYPE_CHECKING:
 
     _ReadLocked = Callable[[Path, str], Mapping[str, LockedPost]]
 
-# Leave room for other predicates on SQLite builds limited to 999 parameters.
-_IDS_PER_QUERY: Final = 500
+
+@dataclass(frozen=True, slots=True)
+class _MarkTargets:
+    post_ids: frozenset[str] | None
+    filters: PostFilters = field(default_factory=PostFilters)
 
 
 @dataclass(frozen=True, slots=True)
@@ -179,10 +184,12 @@ class JsonMarkMutations:
         filters: PostFilters,
         *,
         seen: bool,
+        post_ids: frozenset[str] | None,
         progress: Callable[[BulkMarkProgress], None] | None,
     ) -> int | None:
         transition = partial(_seen, seen=seen, now=self._clock())
-        return self._mark_many(author, filters, transition, progress)
+        targets = _MarkTargets(post_ids=post_ids, filters=filters)
+        return self._mark_many(author, targets, transition, progress)
 
     def set_seen_selection(
         self,
@@ -194,7 +201,8 @@ class JsonMarkMutations:
     ) -> SeenSelectionResult | None:
         changes: dict[str, SeenChange] = {}
         transition = partial(_seen, seen=seen, now=self._clock(), preserve_updated=True)
-        count = self._mark_many(author, post_ids, transition, progress, changes=changes)
+        targets = _MarkTargets(post_ids=post_ids)
+        count = self._mark_many(author, targets, transition, progress, changes=changes)
         if count is None:
             return None
         return self._history.remember(author, changes)
@@ -207,14 +215,13 @@ class JsonMarkMutations:
         progress: Callable[[BulkMarkProgress], None] | None,
     ) -> int | None:
         with self._history.restoring(author, token) as undo:
-            return self._mark_many(
-                author, frozenset(undo.changes), undo.restore, progress
-            )
+            targets = _MarkTargets(post_ids=frozenset(undo.changes))
+            return self._mark_many(author, targets, undo.restore, progress)
 
     def _mark_many(
         self,
         author: str,
-        targets: PostFilters | frozenset[str],
+        targets: _MarkTargets,
         transition: Callable[[PostSource], PostMarks],
         progress: Callable[[BulkMarkProgress], None] | None,
         *,
@@ -245,15 +252,15 @@ class JsonMarkMutations:
         return changed
 
     def _selection(
-        self, author: str, targets: PostFilters | frozenset[str]
+        self, author: str, targets: _MarkTargets
     ) -> list[_SelectedPost] | None:
         with self._index.connect() as connection:
             if not has_author(connection, author):
                 return None
+            query = _selection_query(author, targets)
             return [
                 _SelectedPost(author, post_id, cast('str', folder))
-                for batch in _selection_queries(author, targets)
-                for post_id, folder in connection.execute(batch)
+                for post_id, folder in connection.execute(query)
             ]
 
     def _mark_selected(
@@ -358,12 +365,9 @@ class JsonMarkMutations:
         return PostMarkResult(summarize_post(detail), summary)
 
 
-def _selection_queries(
-    author: str, targets: PostFilters | frozenset[str]
-) -> Iterator[Select[str, str | None]]:
-    filters = targets if isinstance(targets, PostFilters) else PostFilters()
+def _selection_query(author: str, targets: _MarkTargets) -> Select[str, str | None]:
     query = (
-        posts_query(author, filters)
+        posts_query(author, targets.filters)
         .with_only_columns(
             IndexPost.post_id, IndexPost.folder, maintain_column_froms=True
         )
@@ -372,12 +376,11 @@ def _selection_queries(
             IndexPost.folder.is_not(None),
         )
     )
-    if isinstance(targets, PostFilters):
-        yield query
-        return
-    ids = sorted(targets)
-    for start in range(0, len(ids), _IDS_PER_QUERY):
-        yield query.where(IndexPost.post_id.in_(ids[start : start + _IDS_PER_QUERY]))
+    if targets.post_ids is None:
+        return query
+    # Bind the IDs once so the query orders the whole selection, even on large lists.
+    ids = func.json_each(json.dumps(tuple(targets.post_ids))).table_valued('value')
+    return query.where(IndexPost.post_id.in_(select(ids.c.value)))
 
 
 def _saved_source(

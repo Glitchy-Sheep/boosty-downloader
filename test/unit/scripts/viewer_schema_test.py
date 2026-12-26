@@ -80,6 +80,7 @@ def test_bundle_includes_standalone_write_request_models():
         'SeenMarkRequest',
         'FavoriteMarkRequest',
         'BulkMarksRequest',
+        'ConfirmedBulkMarksRequest',
         'SelectionRequest',
         'UndoRequest',
         'PositionRequest',
