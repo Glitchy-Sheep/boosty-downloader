@@ -15,13 +15,22 @@ import {
   applySourceMark,
   isPostUnread,
   postMarkChange,
+  postMarkId,
   type PostMarkChange,
   type PostMarkContext,
   type PostMarkKind,
   type PostMarkMembership,
   type PostMarkRequest,
+  type PostMarkTarget,
 } from '@/library/marks/post-marks'
-import type { Author, MarkResult, PostFilters, PostList, PostRow } from '@/library/model/api.gen'
+import type {
+  Author,
+  MarkResult,
+  MediaPost,
+  PostFilters,
+  PostList,
+  PostRow,
+} from '@/library/model/api.gen'
 import { comparePosts } from '@/library/model/post-neighbours'
 
 type AuthorMarkDelta = { unseen: number; favorites: number }
@@ -67,18 +76,27 @@ function cachedPostRow(client: QueryClient, author: string, postId: string): Pos
     : undefined
 }
 
-/** A direct Media visit needs only its real shared post data to toggle a heart. */
+/** The visible heart can be newer than another view's retained post after a sync. */
+function withVisibleFavorite<T extends MediaPost>(
+  source: T | undefined,
+  target: PostMarkTarget,
+): T | undefined {
+  if (!source || typeof target === 'string') return source
+  return { ...source, access: target.access, favorite: target.favorite }
+}
+
 export function cachedPostMarkRequest(
   client: QueryClient,
   author: string,
-  postId: string,
+  target: PostMarkTarget,
   kind: PostMarkKind,
 ): PostMarkRequest | undefined {
-  const row = cachedPostRow(client, author, postId)
+  const postId = postMarkId(target)
+  const row = withVisibleFavorite(cachedPostRow(client, author, postId), target)
   if (row)
     return row.access === 'open' ? createPostMarkRequest(client, author, row, kind) : undefined
   if (kind !== 'favorite') return undefined
-  const post = cachedMediaPost(client, author, postId)
+  const post = withVisibleFavorite(cachedMediaPost(client, author, postId), target)
   if (!post || post.access === 'locked') return undefined
   return {
     author,

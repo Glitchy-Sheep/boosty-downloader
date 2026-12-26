@@ -11,7 +11,12 @@ import {
   type AppliedPostMark,
 } from '@/library/marks/mark-cache'
 import { markMutationKeys } from '@/library/marks/mark-keys'
-import type { PostMarkKind, PostMarkRequest } from '@/library/marks/post-marks'
+import {
+  postMarkId,
+  type PostMarkKind,
+  type PostMarkRequest,
+  type PostMarkTarget,
+} from '@/library/marks/post-marks'
 import type { MarkResult } from '@/library/model/api.gen'
 
 function writePostMark(request: PostMarkRequest): Promise<MarkResult> {
@@ -56,13 +61,14 @@ function relatedReads(author: string, postId: string) {
 export function togglePostMark(
   client: QueryClient,
   author: string,
-  postId: string,
+  target: PostMarkTarget,
   kind: PostMarkKind,
 ): void {
+  const postId = postMarkId(target)
   const mutationKey = markMutationKeys.single(author, postId, kind)
   if (client.isMutating({ mutationKey, exact: true })) return
   if (client.isMutating({ mutationKey: markMutationKeys.bulk(author) })) return
-  const request = cachedPostMarkRequest(client, author, postId, kind)
+  const request = cachedPostMarkRequest(client, author, target, kind)
   if (!request) return
   const observer = new MutationObserver<MarkResult, Error, PostMarkRequest, AppliedPostMark>(
     client,

@@ -100,10 +100,35 @@ test('a direct Media heart updates shared posts and author counts without fetchi
   client.clear()
 })
 
+test('a failed Media favorite restores the visible state across filtered views', async () => {
+  const request = vi
+    .fn<typeof fetch>()
+    .mockResolvedValue(
+      Response.json({ error: { code: 'write_failed', message: 'Not saved.' } }, { status: 503 }),
+    )
+  vi.stubGlobal('fetch', request)
+  const { client, wrapper } = setup()
+  client.setQueryData(mediaQuery('studio', {}).queryKey, mediaFavorite(false))
+  const key = mediaQuery('studio', { view: 'videos' }).queryKey
+  client.setQueryData(key, savedMediaPage)
+  const hook = renderHook(() => useFavorite('studio', { ...savedMediaPost, id: savedRow.id }), {
+    wrapper,
+  })
+  act(() => hook.result.current.toggle())
+  await waitFor(() => expect(hook.result.current.error).toBe('Not saved.'))
+  expect(request).toHaveBeenCalledOnce()
+  expect(request.mock.calls[0]?.[1]?.body).toBe(JSON.stringify({ favorite: false }))
+  expect(client.getQueryData(key)?.posts[savedRow.id]?.favorite).toBe(true)
+  expect(client.getQueryData(authorQuery('studio').queryKey)?.favorites).toBe(1)
+  hook.unmount()
+  client.clear()
+})
+
 test('Media access prevents locked hearts and cannot manufacture a seen action from an incomplete summary', () => {
   const request = vi.fn<typeof fetch>()
   vi.stubGlobal('fetch', request)
   const { client } = setup()
+  togglePostMark(client, 'studio', { ...savedRow, access: 'locked' }, 'favorite')
   togglePostMark(client, 'studio', savedRow.id, 'seen')
   client.setQueryData(mediaQuery('studio', {}).queryKey, {
     ...savedMediaPage,
