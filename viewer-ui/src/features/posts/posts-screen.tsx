@@ -263,6 +263,12 @@ export function PostReader({
   const postState = useQuery({ ...postQuery(author, postId), subscribed: active, enabled: active })
   const post = useRetainedData(postState.data)
   const posts = usePostList(author, filters, active)
+  const titleMatched = Boolean(
+    filters.q &&
+    posts.isSuccess &&
+    !posts.isPlaceholderData &&
+    posts.data.rows.find((row) => row.id === postId)?.match?.text === null,
+  )
   const marks = usePostMarks(author, postId)
   const savePosition = useCallback<SavePosition>(
     async (media, position, options) => {
@@ -310,6 +316,7 @@ export function PostReader({
         photoSource={post}
         media={post.media}
         query={filters.q}
+        titleMatched={titleMatched}
         onClearSearch={() => changeFilters({ q: undefined })}
         onNavigate={(href) => {
           void router.navigate({ href })
