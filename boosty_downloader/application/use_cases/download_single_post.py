@@ -17,7 +17,6 @@ from boosty_downloader.application.filtering import (
     has_excluded_tag,
 )
 from boosty_downloader.application.mappers.post_mapper import map_post_dto_to_domain
-from boosty_downloader.application.post_access import observe_post_access
 from boosty_downloader.application.post_download_state import (
     PostDownloadState,
     PostRunProgress,
@@ -96,26 +95,27 @@ class DownloadSinglePostUseCase:
         run_progress: PostRunProgress | None = None,
     ) -> None:
         self.destination = destination
-        self.post_dto = post_dto
         self.context = download_context
+        self.update_post(post_dto)
         self.run_progress = run_progress or PostRunProgress()
         self._state: PostDownloadState | None = None
         self._needs_render = False
         self._unchanged = False
-        self._excluded = False
         self._links_deferred = False
         self._media = PostMediaDownloader(
             http=self.context.downloader_session,
             external_videos=self.context.external_videos_downloader,
         )
 
+    def update_post(self, post: PostDTO) -> None:
+        """Use the latest access and tags without discarding the saved body."""
+        self.post_dto = post
+        self._excluded = has_excluded_tag(
+            (tag.title for tag in post.tags or ()), self.context.excluded_tags
+        )
+
     async def execute(self) -> None:
         """Persist preparation, then fetch only selected missing piece identities."""
-        self._needs_render = False
-        await observe_post_access(self.context, self.post_dto)
-        self._excluded = has_excluded_tag(
-            (tag.title for tag in self.post_dto.tags or ()), self.context.excluded_tags
-        )
         if self._excluded:
             return
         if not self.post_dto.has_access:
@@ -125,6 +125,7 @@ class DownloadSinglePostUseCase:
                 'Post access was lost',
                 retryable=False,
             )
+        self._needs_render = False
         preparer = PostPreparer(
             self.context.library_root,
             self.context.post_locations,
@@ -175,6 +176,8 @@ class DownloadSinglePostUseCase:
         """Render current complete state after the terminal attempt outcome."""
         state = self._state
         if state is None or self._excluded:
+            return
+        if not self.post_dto.has_access and state.had_page:
             return
         if self._needs_render:
             self._publish_page(state)

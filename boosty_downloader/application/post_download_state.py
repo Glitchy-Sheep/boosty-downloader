@@ -78,6 +78,11 @@ class PostDownloadState:
         """The stable post folder relative to the library root."""
         return self._prepared.folder
 
+    @property
+    def had_page(self) -> bool:
+        """Whether the post already had a readable page at preparation time."""
+        return self._prepared.page_exists
+
     def save_initial(self) -> None:
         """Save reconciliation and keep an unfinished page rebuild discoverable."""
         record = self._record

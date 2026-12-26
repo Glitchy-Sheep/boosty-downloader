@@ -11,7 +11,6 @@ from boosty_downloader.application.exceptions.application_errors import (
     ApplicationFailedDownloadError,
 )
 from boosty_downloader.application.post_access import observe_post_access
-from boosty_downloader.application.post_download_state import PostRunProgress
 from boosty_downloader.application.use_cases.download_single_post import (
     DownloadSinglePostUseCase,
 )
@@ -42,9 +41,8 @@ class PostOutcome(Enum):
 
 @dataclass
 class _PostAttempt:
-    """Everything one download try needs; rebuilt when links are refreshed."""
+    """Keep the saved post and retry budget across a signed link refresh."""
 
-    post_dto: PostDTO
     use_case: DownloadSinglePostUseCase
     # A refresh is spent even when it fails: the second 400 on fresh
     # links means the problem is not expiry.
@@ -89,7 +87,7 @@ class PostDownloadRetrier:
         return True
 
     async def download(self, post_dto: PostDTO, failed_posts: list[str]) -> PostOutcome:
-        """Run the retry policy; every exit path is an explicit outcome."""
+        """Download a post whose initial access was observed before filtering."""
         delay = 1.0
         attempt_state = self._build_attempt(post_dto)
         for attempt in range(1, MAX_DOWNLOAD_ATTEMPTS + 1):
@@ -98,11 +96,15 @@ class PostDownloadRetrier:
             except ApplicationCancelledError:  # noqa: PERF203 - per-post isolation is the point here
                 raise
             except ApplicationFailedDownloadError as e:
-                fresh_attempt = None
-                if attempt < MAX_DOWNLOAD_ATTEMPTS:
-                    fresh_attempt = await self._refresh_expired_links(attempt_state, e)
-                if fresh_attempt is not None:
-                    attempt_state = fresh_attempt
+                fresh_post = await self._refresh_expired_links(
+                    attempt_state, e, attempt=attempt
+                )
+                if fresh_post is not None:
+                    attempt_state.use_case.update_post(fresh_post)
+                    if not await self.observe_access(fresh_post, failed_posts):
+                        return await self._finish(
+                            attempt_state, PostOutcome.failed, failed_posts
+                        )
                     continue
                 if not e.retryable:
                     outcome = self._skip_unavailable(
@@ -124,7 +126,7 @@ class PostDownloadRetrier:
             except Exception as e:  # noqa: BLE001
                 outcome = await self._skip_unexpected(
                     attempt_state.folder_name,
-                    attempt_state.post_dto.id,
+                    post_dto.id,
                     failed_posts,
                     e,
                 )
@@ -135,9 +137,7 @@ class PostDownloadRetrier:
                 )
         return await self._finish(attempt_state, PostOutcome.failed, failed_posts)
 
-    def _build_attempt(
-        self, post_dto: PostDTO, progress: PostRunProgress | None = None
-    ) -> _PostAttempt:
+    def _build_attempt(self, post_dto: PostDTO) -> _PostAttempt:
         """Compose the post folder name and the use case that downloads into it."""
         folder_name = compose_post_directory_name(
             post_dto.title, post_dto.created_at, post_dto.id
@@ -146,15 +146,22 @@ class PostDownloadRetrier:
             destination=self.destination / folder_name,
             post_dto=post_dto,
             download_context=self.context,
-            run_progress=progress,
         )
-        return _PostAttempt(post_dto=post_dto, use_case=use_case)
+        return _PostAttempt(use_case=use_case)
 
     async def _refresh_expired_links(
-        self, attempt_state: _PostAttempt, error: ApplicationFailedDownloadError
-    ) -> _PostAttempt | None:
-        """Rebuild the attempt with fresh signed urls; None means retry as usual."""
-        if attempt_state.refreshed or not is_expired_link_error(error):
+        self,
+        attempt_state: _PostAttempt,
+        error: ApplicationFailedDownloadError,
+        *,
+        attempt: int,
+    ) -> PostDTO | None:
+        """Fetch new signed URLs once, keeping the last accessible snapshot."""
+        if (
+            attempt == MAX_DOWNLOAD_ATTEMPTS
+            or attempt_state.refreshed
+            or not is_expired_link_error(error)
+        ):
             return None
         attempt_state.refreshed = True
         self.context.progress_reporter.warn(
@@ -162,17 +169,12 @@ class PostDownloadRetrier:
             + attempt_state.folder_name
         )
         try:
-            fresh_dto = await self.boosty_api.get_single_post(
-                self.author_name, attempt_state.post_dto.id
+            return await self.boosty_api.get_single_post(
+                self.author_name, attempt_state.use_case.post_dto.id
             )
         except BoostyAPIError:
             # The normal retry/skip path handles the original error.
             return None
-        fresh_attempt = self._build_attempt(
-            fresh_dto, attempt_state.use_case.run_progress
-        )
-        fresh_attempt.refreshed = True
-        return fresh_attempt
 
     async def _finish(
         self, state: _PostAttempt, outcome: PostOutcome, failed_posts: list[str]
@@ -180,12 +182,12 @@ class PostDownloadRetrier:
         try:
             state.use_case.finalize()
         except asyncio.CancelledError as error:
-            raise ApplicationCancelledError(state.post_dto.id) from error
+            raise ApplicationCancelledError(state.use_case.post_dto.id) from error
         except Exception as error:  # noqa: BLE001 - terminal per-post failure boundary
             message = f'Could not render complete post page: {error}'
             self.context.progress_reporter.error(message)
             failed_posts.append(f'{state.folder_name} ({message})')
-            await self._log_unexpected(state.post_dto.id, message)
+            await self._log_unexpected(state.use_case.post_dto.id, message)
             return PostOutcome.failed
         if outcome is PostOutcome.downloaded:
             state.use_case.record_success()

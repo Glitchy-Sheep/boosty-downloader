@@ -64,6 +64,8 @@
 - Search finds words at the start of lists and headings even when the previous paragraph has no explicit break. Existing libraries rebuild the index once from saved posts.
 - If SQLite cannot open or initialize a new index file, downloads continue to a writable library and the unfinished file stays out of the cache.
 - Repeat downloads reuse unchanged access records and skip rebuilding search and media rows for posts already up to date.
+- If access expires during the first download, the saved body and available files still get an offline page. Existing pages are preserved.
+- Retries reuse the access observation from the last Boosty response.
 
 ## 4.3.0
 
