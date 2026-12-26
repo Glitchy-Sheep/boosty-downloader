@@ -5,6 +5,7 @@ from __future__ import annotations
 from asyncio import CancelledError, Semaphore, Task, create_task, gather, wait
 from datetime import datetime, timezone
 from functools import partial
+from hashlib import sha256
 from typing import TYPE_CHECKING
 
 from boosty_downloader.application.blog_overview import MediaCounts
@@ -311,14 +312,20 @@ class DownloadSinglePostUseCase:
         except CancelledError as error:
             raise ApplicationCancelledError(self.post_dto.id) from error
         except MediaDownloadError as error:
-            state.fail(media_id, error.message, unavailable=not error.retryable)
-            # Signed media links carry temporary credentials in their query.
+            # Extractors can include the signed link in their error text.
             resource = error.resource_url.partition('?')[0].partition('#')[0]
-            await self._log_media_failure(resource, error.message)
+            message = error.message.replace(error.resource_url, resource)
+            state.fail(media_id, message, unavailable=not error.retryable)
+            log_resource = resource
+            if media.kind is MediaKind.external_video:
+                # External videos can differ only in a private URL query.
+                token = sha256(media_id.encode()).hexdigest()[:16]
+                log_resource = f'{resource} ({token})'
+            await self._log_media_failure(log_resource, message)
             raise ApplicationFailedDownloadError(
                 self.post_dto.id,
                 resource,
-                f"Couldn't download resource: {error.message}",
+                f"Couldn't download resource: {message}",
                 retryable=error.retryable,
             ) from error
         else:
