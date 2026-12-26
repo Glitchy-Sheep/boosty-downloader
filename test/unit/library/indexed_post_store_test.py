@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import os
 from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING
@@ -26,6 +27,8 @@ from boosty_downloader.domain.stored_post import (
 )
 from boosty_downloader.infrastructure.library import (
     _index_observations,
+    author_records,
+    index_sources,
 )
 from boosty_downloader.infrastructure.library import (
     index as index_module,
@@ -37,6 +40,7 @@ from boosty_downloader.infrastructure.library._index_models import (
     IndexAuthor,
     IndexPost,
 )
+from boosty_downloader.infrastructure.library.errors import InvalidAuthorRecordError
 from boosty_downloader.infrastructure.library.index import LibraryIndex
 from boosty_downloader.infrastructure.library.index_sources import (
     read_author_source,
@@ -140,6 +144,85 @@ def _locked(
     record: StoredPost, *, post_id: str = POST_ID, title: str = 'Locked'
 ) -> LockedPost:
     return LockedPost(replace(record.post, id=post_id, title=title), NOW)
+
+
+def test_unchanged_locked_file_is_decoded_once_per_run(
+    library: LibraryFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    locked = _locked(library.record, post_id='ijklmnop-other')
+    library.raw.save_locked_post(locked)
+    decode = Mock(wraps=author_records.decode_locked_posts)
+    monkeypatch.setattr(author_records, 'decode_locked_posts', decode)
+    monkeypatch.setattr(index_sources, 'decode_locked_posts', decode)
+
+    library.store.save_author(_saved_author(library))
+    for _ in range(3):
+        assert library.store.load_locked_post('writer', locked.post.id) == locked
+        library.store.clear_locked_post('writer', POST_ID)
+        library.store.save_post(library.folder, library.record)
+
+    assert library.warnings == []
+    assert decode.call_count == 1
+    assert _rows(library.index)[0]['access'] == 'open'
+
+
+def test_locked_cache_uses_path_identity_when_descriptor_ctime_differs(
+    library: LibraryFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    library.raw.save_locked_post(_locked(library.record))
+    cache = author_records.LockedPostCache()
+    fstat = os.fstat
+
+    def descriptor_stat(fd: int) -> os.stat_result:
+        info = fstat(fd)
+        return os.stat_result(
+            info, {'st_ctime_ns': info.st_ctime_ns + 1, 'st_mtime_ns': info.st_mtime_ns}
+        )
+
+    with monkeypatch.context() as patch:
+        patch.setattr(os, 'fstat', descriptor_stat)
+        source = read_author_source(library.root, 'writer', cache=cache)
+
+    assert cache.read(library.root, 'writer') is source.locked_posts
+
+
+def test_cached_access_is_bound_to_the_exact_author(library: LibraryFixture) -> None:
+    locked = _locked(library.record)
+    library.raw.save_locked_post(locked)
+    path = library.root / 'writer' / '.boosty-downloader' / 'locked.json'
+    other = library.root / 'Writer' / '.boosty-downloader' / 'locked.json'
+    if not other.exists():
+        other.parent.mkdir(parents=True)
+        other.hardlink_to(path)
+    before = path.read_bytes()
+    assert library.store.load_locked_post('writer', POST_ID) == locked
+    with pytest.raises(InvalidAuthorRecordError):
+        library.store.clear_locked_post('Writer', POST_ID)
+    assert other.read_bytes() == path.read_bytes() == before
+
+
+def test_replaced_access_file_is_seen_even_with_same_size_and_mtime(
+    library: LibraryFixture,
+) -> None:
+    path = library.root / 'writer' / '.boosty-downloader' / 'locked.json'
+    first = _locked(library.record, title='First')
+    second = _locked(library.record, title='Other')
+    library.store.save_locked_post(first)
+    before = path.stat()
+    assert library.store.load_locked_post('writer', POST_ID) == first
+
+    library.raw.save_locked_post(second)
+    os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns))
+    assert path.stat().st_size == before.st_size
+    library.store.save_post(library.folder, library.record)
+    assert _rows(library.index)[0]['title'] == 'Other'
+    assert library.store.load_locked_post('writer', POST_ID) == second
+
+    path.unlink()
+    library.store.clear_locked_post('writer', POST_ID)
+    assert library.store.load_locked_post('writer', POST_ID) is None
+    assert _rows(library.index)[0]['access'] == 'open'
+    assert library.warnings == []
 
 
 def test_constructor_and_lookup_do_not_create_index(tmp_path: Path):
@@ -287,6 +370,30 @@ def test_corrupt_marks_disable_only_indexing(library: LibraryFixture):
     assert marks_file.read_bytes() == b'broken viewing marks'
     assert len(library.warnings) == 1
     assert 'InvalidViewerRecordError' in library.warnings[0]
+
+
+def test_confirming_open_access_skips_current_rows_but_repairs_stale_sources(
+    library: LibraryFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    write = Mock(wraps=_index_observations.write_posts)
+    count = Mock(wraps=_index_observations.refresh_author_counts)
+    monkeypatch.setattr(_index_observations, 'write_posts', write)
+    monkeypatch.setattr(_index_observations, 'refresh_author_counts', count)
+
+    library.store.clear_locked_post('writer', POST_ID)
+    write.assert_not_called()
+    count.assert_not_called()
+
+    library.record.post.title = 'New title outside the index'
+    library.raw.save_post(library.folder, library.record)
+    library.store.clear_locked_post('writer', POST_ID)
+    assert _rows(library.index)[0]['title'] == library.record.post.title
+
+    JsonPostMarks(library.root).save_marks('writer', POST_ID, PostMarks())
+    library.store.clear_locked_post('writer', POST_ID)
+    assert _rows(library.index)[0]['favorite'] is False
+    assert write.call_count == count.call_count == 2
+    assert not library.warnings
 
 
 def test_access_changes_keep_saved_body_and_marks(library: LibraryFixture):

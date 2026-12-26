@@ -55,6 +55,36 @@ def write_author(
     )
 
 
+def open_post_is_current(
+    connection: Connection, author: AuthorProjection, post: PostProjection
+) -> bool:
+    """Skip a repeated access confirmation only for matching, complete sources."""
+    if post.access is not PostAccess.open or post.record_fingerprint is None:
+        return False
+    statement = (
+        select(IndexPost.id)
+        .filter_by(
+            author=author.author,
+            post_id=post.metadata.id,
+            folder=post.folder,
+            access=PostAccess.open.value,
+            title=post.metadata.title,
+            favorite=post.marks.favorite,
+            seen_at=post.marks.seen_at,
+            cover_path=post.cover_path,
+            **_fingerprint_values('post_json', post.record_fingerprint),
+            **_fingerprint_values('viewer_json', post.marks_fingerprint),
+        )
+        .join(IndexAuthor, IndexAuthor.author == IndexPost.author)
+        .filter_by(
+            locked_json_synced=True,
+            **_fingerprint_values('author_json', author.author_fingerprint),
+            **_fingerprint_values('locked_json', author.locked_fingerprint),
+        )
+    )
+    return connection.scalar(statement) is not None
+
+
 def insert_posts(
     connection: Connection, posts: Sequence[PostProjection], *, first_id: int
 ) -> None:

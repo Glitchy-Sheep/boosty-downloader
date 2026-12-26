@@ -51,6 +51,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from boosty_downloader.domain.stored_post import AuthorInfo, StoredPost
+    from boosty_downloader.infrastructure.library.author_records import LockedPostCache
 
 
 _POST_FOLDER_DEPTH: Final = 2
@@ -72,7 +73,9 @@ class AuthorSource:
 
     author: str
     info: AuthorInfo | None = None
-    locked_posts: dict[str, LockedPost] = field(default_factory=dict[str, LockedPost])
+    locked_posts: Mapping[str, LockedPost] = field(
+        default_factory=dict[str, LockedPost]
+    )
     author_fingerprint: SourceFingerprint | None = None
     locked_fingerprint: SourceFingerprint | None = None
 
@@ -100,6 +103,11 @@ class _ResolvedSource:
 class _SourceFile:
     data: bytes
     fingerprint: SourceFingerprint
+    path_info: stat_result
+
+
+def _fingerprint(info: stat_result) -> SourceFingerprint:
+    return SourceFingerprint(info.st_mtime_ns, info.st_size)
 
 
 def scan_authors(root: Path) -> Iterator[AuthorSource]:
@@ -122,13 +130,15 @@ def scan_authors(root: Path) -> Iterator[AuthorSource]:
             yield source
 
 
-def read_author_source(root: Path, author: str) -> AuthorSource:
+def read_author_source(
+    root: Path, author: str, *, cache: LockedPostCache | None = None
+) -> AuthorSource:
     """Read one author's records directly, without scanning post folders."""
     root = root.resolve()
     validate_author_name(author)
     folder = root / author
     _source_directory(root, folder)
-    return _read_author(root, folder)
+    return _read_author(root, folder, cache)
 
 
 def read_locked_fingerprint(root: Path, author: str) -> SourceFingerprint | None:
@@ -138,8 +148,11 @@ def read_locked_fingerprint(root: Path, author: str) -> SourceFingerprint | None
     service = _source_directory(root, root / author / AUTHOR_SERVICE_FOLDER)
     if service is None:
         return None
-    source = _read_source(root, service, LOCKED_RECORD_FILENAME)
-    return source.fingerprint if source else None
+    source = _resolve_child(root, service, LOCKED_RECORD_FILENAME)
+    if source is None:
+        return None
+    _require_regular_file(source)
+    return _fingerprint(source.info)
 
 
 def read_post_source(
@@ -201,12 +214,14 @@ def locked_post_source(root: Path, locked: LockedPost) -> PostSource:
     return PostSource(post=post, cover_path=find_cover_path(root.resolve(), post))
 
 
-def _read_author(root: Path, folder: Path) -> AuthorSource:
+def _read_author(
+    root: Path, folder: Path, cache: LockedPostCache | None = None
+) -> AuthorSource:
     service = _source_directory(root, folder / AUTHOR_SERVICE_FOLDER)
     if service is None:
         return AuthorSource(folder.name)
     author = _read_source(root, service, AUTHOR_RECORD_FILENAME)
-    locked = _read_source(root, service, LOCKED_RECORD_FILENAME)
+    locked, fingerprint = _read_access(root, service, cache)
     relative = service.path.relative_to(root).as_posix()
     info = _decode_author(author, relative)
     if info is not None and info.author != folder.name:
@@ -215,9 +230,9 @@ def _read_author(root: Path, folder: Path) -> AuthorSource:
     return AuthorSource(
         author=folder.name,
         info=info,
-        locked_posts=_decode_access(locked, relative, folder.name),
+        locked_posts=locked,
         author_fingerprint=author.fingerprint if author else None,
-        locked_fingerprint=locked.fingerprint if locked else None,
+        locked_fingerprint=fingerprint,
     )
 
 
@@ -229,14 +244,30 @@ def _decode_author(source: _SourceFile | None, relative: str) -> AuthorInfo | No
         raise type(error)(message) from error
 
 
-def _decode_access(
-    source: _SourceFile | None, relative: str, author: str
-) -> dict[str, LockedPost]:
+def _read_access(
+    root: Path, service: _ResolvedSource, cache: LockedPostCache | None
+) -> tuple[Mapping[str, LockedPost], SourceFingerprint | None]:
+    path = service.path / LOCKED_RECORD_FILENAME
+    if cache is not None:
+        current = _resolve_child(root, service, LOCKED_RECORD_FILENAME)
+        if current is None:
+            return {}, None
+        _require_regular_file(current)
+        cached = cache.lookup(path, current.info)
+        if cached is not None:
+            return cached, _fingerprint(current.info)
+    source = _read_source(root, service, LOCKED_RECORD_FILENAME)
+    if source is None:
+        return {}, None
     try:
-        return decode_locked_posts(source.data, author=author) if source else {}
+        posts = decode_locked_posts(source.data, author=service.path.parent.name)
     except InvalidAuthorRecordError as error:
-        message = f'{relative}/{LOCKED_RECORD_FILENAME}: {error}'
+        message = f'{path.relative_to(root).as_posix()}: {error}'
         raise type(error)(message) from error
+    if cache is not None:
+        # Windows can report different ctimes for a path and its open descriptor.
+        cache.remember(path, source.path_info, posts)
+    return posts, source.fingerprint
 
 
 def _has_records(root: Path, folder: Path) -> bool:
@@ -415,21 +446,23 @@ def _read_source(root: Path, folder: _ResolvedSource, name: str) -> _SourceFile 
     raise OSError(message)
 
 
+def _require_regular_file(resolved: _ResolvedSource) -> None:
+    if not S_ISREG(resolved.info.st_mode):
+        message = f'Library source must be an ordinary file: {resolved.target}'
+        raise ValueError(message)
+
+
 def _read_checked_file(resolved: _ResolvedSource) -> _SourceFile | None:
     """Never read bytes from a descriptor that belongs to a different file."""
+    _require_regular_file(resolved)
     path, expected = resolved.target, resolved.info
-    if not S_ISREG(expected.st_mode):
-        message = f'Library source must be an ordinary file: {path}'
-        raise ValueError(message)
     flags = os.O_RDONLY | _NO_FOLLOW | getattr(os, 'O_NONBLOCK', 0)
     descriptor = os.open(path, flags)
     with os.fdopen(descriptor, 'rb', buffering=0) as source:
         actual = os.fstat(source.fileno())
         if not S_ISREG(actual.st_mode) or not os.path.samestat(expected, actual):
             return None
-        return _SourceFile(
-            source.read(), SourceFingerprint(actual.st_mtime_ns, actual.st_size)
-        )
+        return _SourceFile(source.read(), _fingerprint(actual), expected)
 
 
 def _source_directory(

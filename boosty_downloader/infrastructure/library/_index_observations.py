@@ -10,6 +10,7 @@ from sqlalchemy import select
 from boosty_downloader.infrastructure.library._index_models import IndexAuthor
 from boosty_downloader.infrastructure.library._index_writes import (
     delete_post,
+    open_post_is_current,
     refresh_author_counts,
     write_author,
     write_posts,
@@ -75,6 +76,8 @@ def write_access_update(
     ):
         message = 'Access projection belongs to another post'
         raise ValueError(message)
+    if post is not None and open_post_is_current(connection, author, post):
+        return
     state = _read_locked_state(connection, author.author)
     synced = _can_advance(state, previous_locked_fingerprint, author.locked_fingerprint)
     write_author(connection, author, locked_synced=synced)

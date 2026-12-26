@@ -19,6 +19,7 @@ from boosty_downloader.infrastructure.library.errors import InvalidAuthorRecordE
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
+    from os import stat_result
     from pathlib import Path
 
     from boosty_downloader.domain.stored_post import AuthorInfo, LockedPost
@@ -29,11 +30,21 @@ LOCKED_RECORD_FILENAME: Final = 'locked.json'
 
 
 class LockedPostCache:
-    """Reuse decoded access records only for the lifetime of one bulk edit."""
+    """Share one author's access observations within a download or bulk edit."""
 
     def __init__(self) -> None:
-        self._version: tuple[Path, int, int, int, int, int] | None = None
-        self._posts: dict[str, LockedPost] = {}
+        self._version: tuple[str, int, int, int, int, int] | None = None
+        self._posts: Mapping[str, LockedPost] = {}
+
+    def lookup(self, path: Path, info: stat_result) -> Mapping[str, LockedPost] | None:
+        """Check file identity even when a replacement keeps the size and mtime."""
+        return self._posts if self._version == _file_version(path, info) else None
+
+    def remember(
+        self, path: Path, info: stat_result, posts: Mapping[str, LockedPost]
+    ) -> None:
+        self._version = _file_version(path, info)
+        self._posts = posts
 
     def read(self, root: Path, author: str) -> Mapping[str, LockedPost]:
         """Check containment and file identity on each access, including replacements."""
@@ -44,18 +55,21 @@ class LockedPostCache:
             self._version = None
             self._posts = {}
             return self._posts
-        version = (
-            path,
-            info.st_dev,
-            info.st_ino,
-            info.st_ctime_ns,
-            info.st_mtime_ns,
-            info.st_size,
-        )
-        if self._version != version:
-            self._posts = read_locked_posts(root, author)
-            self._version = version
+        if self.lookup(path, info) is None:
+            self.remember(path, info, read_locked_posts(root, author))
         return self._posts
+
+
+def _file_version(path: Path, info: stat_result) -> tuple[str, int, int, int, int, int]:
+    # Author names are case-sensitive even when Windows paths compare equal.
+    return (
+        str(path),
+        info.st_dev,
+        info.st_ino,
+        info.st_ctime_ns,
+        info.st_mtime_ns,
+        info.st_size,
+    )
 
 
 def read_author_record(root: Path, author: str) -> AuthorInfo | None:
@@ -101,21 +115,26 @@ def write_author_record(root: Path, info: AuthorInfo) -> None:
     write_atomically(path, data)
 
 
-def save_locked_post(root: Path, post: LockedPost) -> None:
+def save_locked_post(
+    root: Path, post: LockedPost, *, cache: LockedPostCache | None = None
+) -> None:
     """Upsert one full-ID observation without creating or changing post folders."""
     author = post.post.author
     path = _record_path(root, author, LOCKED_RECORD_FILENAME)
-    posts = read_locked_posts(root, author)
+    posts = dict(cache.read(root, author)) if cache else read_locked_posts(root, author)
     posts[post.post.id] = post
     _write_locked_posts(path, author, posts)
 
 
-def clear_locked_post(root: Path, author: str, post_id: str) -> None:
+def clear_locked_post(
+    root: Path, author: str, post_id: str, *, cache: LockedPostCache | None = None
+) -> None:
     """Clear one observation; missing IDs cause no writes or directory creation."""
     path = _record_path(root, author, LOCKED_RECORD_FILENAME)
-    posts = read_locked_posts(root, author)
-    if post_id not in posts:
+    current = cache.read(root, author) if cache else read_locked_posts(root, author)
+    if post_id not in current:
         return
+    posts = dict(current)
     del posts[post_id]
     _write_locked_posts(path, author, posts)
 

@@ -84,7 +84,7 @@ class LibraryIndexWriter:
         self.prepare()
         self._attempt(
             lambda: self._index.upsert_author_metadata(
-                project_author(read_author_source(self._root, author))
+                project_author(self._author_source(author))
             )
         )
 
@@ -104,10 +104,13 @@ class LibraryIndexWriter:
             )
         )
 
+    def _author_source(self, author: str) -> AuthorSource:
+        return read_author_source(self._root, author, cache=self._store.locked_cache)
+
     def _post_projection(
         self, folder: str, author: str, post_id: str
     ) -> PostProjection:
-        source = read_author_source(self._root, author)
+        source = self._author_source(author)
         post = read_post_source(
             self._root, folder, locked_post=source.locked_posts.get(post_id)
         )
@@ -123,7 +126,7 @@ class LibraryIndexWriter:
     def _access_projections(
         self, author: str, post_id: str
     ) -> tuple[AuthorProjection, PostProjection | None]:
-        source = read_author_source(self._root, author)
+        source = self._author_source(author)
         post = self._access_source(source, post_id)
         return project_author(source), project_post(post) if post is not None else None
 

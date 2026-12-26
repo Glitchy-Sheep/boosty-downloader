@@ -15,6 +15,7 @@
 - Viewing a library during a download respects committed changes in the SQLite journal, including while SQLite copies pages into the main file.
 - Search finds words at the start of lists and headings even when the previous paragraph has no explicit break. Existing libraries rebuild the index once from saved posts.
 - If SQLite cannot open or initialize a new index file, downloads continue to a writable library and the unfinished file stays out of the cache.
+- Repeat downloads reuse unchanged access records and skip rebuilding search and media rows for posts already up to date.
 
 ## 4.3.0
 

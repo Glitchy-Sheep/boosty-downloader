@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from copy import deepcopy
 from typing import TYPE_CHECKING
 
 from boosty_downloader.infrastructure.library import author_records
@@ -26,6 +27,7 @@ class JsonPostStore:
     def __init__(self, root: Path) -> None:
         self._root = root.resolve()
         self._posts = JsonPostRecords(self._root)
+        self.locked_cache = author_records.LockedPostCache()
 
     def find_post(self, author: str, post_id: str) -> LocatedPost | None:
         """Find a stable post folder and an independent saved record."""
@@ -51,12 +53,14 @@ class JsonPostStore:
 
     def load_locked_post(self, author: str, post_id: str) -> LockedPost | None:
         """Read one saved access observation without creating a library."""
-        return author_records.read_locked_posts(self._root, author).get(post_id)
+        return deepcopy(self.locked_cache.read(self._root, author).get(post_id))
 
     def save_locked_post(self, post: LockedPost) -> None:
         """Record lack of access while keeping saved content and viewing marks."""
-        author_records.save_locked_post(self._root, post)
+        author_records.save_locked_post(self._root, post, cache=self.locked_cache)
 
     def clear_locked_post(self, author: str, post_id: str) -> None:
         """Clear only the named observation after live access is confirmed."""
-        author_records.clear_locked_post(self._root, author, post_id)
+        author_records.clear_locked_post(
+            self._root, author, post_id, cache=self.locked_cache
+        )

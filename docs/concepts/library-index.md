@@ -10,6 +10,8 @@ A locked observation updates the displayed metadata and access state while keepi
 
 Search keeps original plain text for display and folded text for matching, including `ё` to `е`. It indexes user content, without page-template labels. File modification times and sizes are recorded alongside each canonical source for later synchronization.
 
+A download reuses the decoded `locked.json` for one author while the file identity and timestamps stay the same. Confirming access to an already open post skips index writes when the saved sources match a complete projection. As with ordinary synchronization, an external edit that preserves both file size and modification time can require a full index rebuild.
+
 ## Reads and rebuilds
 
 Boosty Downloader pins [sqlean.py](https://pypi.org/project/sqlean.py/) in its installation dependencies. The driver includes SQLite and handles index creation, ownership checks, reads, writes and search tokenization. Python's standard `sqlite3` module and the standalone SQLite command can report different versions. To check the index runtime, run `python -c "import sqlean; print(sqlean.sqlite_version)"` in the downloader environment.
