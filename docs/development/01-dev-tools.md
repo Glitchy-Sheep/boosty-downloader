@@ -31,7 +31,7 @@ The React viewer uses Node 24 LTS, pinned in `.nvmrc`. With nvm installed, run `
 - `task ui:coverage` runs unit tests with coverage and prints their quality summary, including failed runs.
 - `task ui:build` writes static assets and Brotli/gzip copies of JavaScript and CSS to `boosty_downloader/viewer/static/app/`.
 - `task ui:e2e` builds the viewer and checks it in isolated Chromium and Firefox sessions against a temporary library served by the real `view` command.
-- `task build` builds the viewer first, then the wheel and source distribution. Both include the offline assets.
+- `task build` builds the viewer first, then verifies the new wheel and source distribution in a temporary directory before publishing them to `dist/`. Both include the offline assets. Older versions in `dist/` stay intact. To check every archive in a directory against the current source, run `uv run python scripts/check_distribution.py --dist-dir PATH`.
 
 Commit `viewer-ui/package-lock.json` with dependency changes. Generated assets and `node_modules` are ignored. See the [viewer contributor guide](../../viewer-ui/README.md) for feature boundaries, reusable components and a local preview using synthetic data.
 

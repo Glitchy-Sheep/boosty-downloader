@@ -249,9 +249,7 @@ tasks:
   build:
     desc: Build viewer assets, wheel and source distribution
     cmds:
-      - task: ui:build
-      - uv build
-      - uv run python scripts/check_distribution.py
+      - uv run python scripts/check_distribution.py --build
       - echo "Build complete at ./dist/"
 
   build:install:

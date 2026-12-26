@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import argparse
 import re
+import subprocess
 from email.parser import BytesHeaderParser
 from fnmatch import fnmatchcase
 from pathlib import Path, PurePosixPath
 from tarfile import open as open_tar
+from tempfile import TemporaryDirectory
 from zipfile import ZipFile
 
 from packaging.requirements import Requirement
@@ -135,17 +137,45 @@ def _require(names: set[str], name: str, archive: Path) -> None:
         raise ValueError(message)
 
 
-def main() -> None:
-    """Verify every wheel and sdist in the requested output directory."""
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--dist-dir', type=Path, default=Path('dist'))
-    directory = parser.parse_args().dist_dir
+def _verify_directory(directory: Path) -> list[Path]:
     wheels = sorted(directory.glob('*.whl'))
     sources = sorted(directory.glob('*.tar.gz'))
     if not wheels or not sources:
-        parser.error(f'Expected a wheel and a source distribution in {directory}')
-    for archive in [*wheels, *sources]:
+        message = f'Expected a wheel and a source distribution in {directory}'
+        raise ValueError(message)
+    archives = [*wheels, *sources]
+    for archive in archives:
         check_distribution(archive)
+    return archives
+
+
+def build_distributions(directory: Path) -> list[Path]:
+    """Build the viewer and verify both new archives before replacing any packages."""
+    subprocess.run(['task', 'ui:build'], check=True)
+    directory.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(dir=directory) as staging:
+        subprocess.run(['uv', 'build', '--out-dir', staging], check=True)
+        archives = _verify_directory(Path(staging))
+        return [archive.replace(directory / archive.name) for archive in archives]
+
+
+def main() -> None:
+    """Verify a fresh build or all archives in an existing output directory."""
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--dist-dir', type=Path, default=Path('dist'))
+    parser.add_argument(
+        '--build', action='store_true', help='Build and verify only new archives.'
+    )
+    args = parser.parse_args()
+    try:
+        archives = (
+            build_distributions(args.dist_dir)
+            if args.build
+            else _verify_directory(args.dist_dir)
+        )
+    except ValueError as error:
+        parser.error(str(error))
+    for archive in archives:
         print(
             f'SQLite {dbapi2.sqlite_version} dependency and runtime assets verified: {archive}'
         )
