@@ -38,6 +38,7 @@ afterEach(() => {
 const context: PostShortcutContext = {
   author: 'studio',
   postId: savedRow.id,
+  row: savedRow,
   filters: { q: 'needle' },
   neighbours: {
     previous: { ...savedRow, id: 'previous' },
@@ -59,7 +60,7 @@ test('range selection keeps the addressed post stable and blocks single-post mar
   expect(callbacks.onSearch).toHaveBeenCalledTimes(1)
   selecting.remove()
   fireEvent.keyDown(document, { code: 'KeyS' })
-  expect(callbacks.onSeen).toHaveBeenCalledWith(savedRow.id)
+  expect(callbacks.onSeen).toHaveBeenCalledWith(savedRow)
 })
 
 test('uses fresh callbacks and context without leaving a listener after unmount', () => {
@@ -282,14 +283,18 @@ test('marks the latest post in either layout without requiring a loaded filtered
     }),
   )
   fireEvent.keyDown(document, { code: 'KeyS', key: 'ы' })
-  expect(onSeen).toHaveBeenCalledExactlyOnceWith(savedRow.id)
-  current = { ...current, postId: 'latest-post' }
+  expect(onSeen).toHaveBeenCalledExactlyOnceWith(savedRow)
+  const latest = { ...savedRow, id: 'latest-post' }
+  current = { ...current, postId: latest.id, row: latest }
   fireEvent.keyDown(document, { code: 'KeyF', key: 'а' })
-  expect(onFavorite).toHaveBeenCalledExactlyOnceWith('latest-post')
+  expect(onFavorite).toHaveBeenCalledExactlyOnceWith(latest)
   fireEvent.keyDown(document, { code: 'KeyS', key: 's' })
-  expect(onSeen).toHaveBeenLastCalledWith('latest-post')
+  expect(onSeen).toHaveBeenLastCalledWith(latest)
   fireEvent.keyDown(document, { code: 'KeyF', key: 'f', ctrlKey: true })
   expect(onFavorite).toHaveBeenCalledTimes(1)
+  current = { ...current, row: null }
+  fireEvent.keyDown(document, { code: 'KeyS' })
+  fireEvent.keyDown(document, { code: 'KeyF' })
   current = { ...current, postId: null }
   fireEvent.keyDown(document, { code: 'KeyS' })
   fireEvent.keyDown(document, { code: 'KeyF' })

@@ -21,7 +21,7 @@ function useMarkState(author: string, postId: string, kind: PostMarkKind) {
 export function usePostMarkActions(author: string) {
   const client = useQueryClient()
   return {
-    toggleSeen: (postId: string): void => togglePostMark(client, author, postId, 'seen'),
+    toggleSeen: (target: PostMarkTarget): void => togglePostMark(client, author, target, 'seen'),
     toggleFavorite: (target: PostMarkTarget): void =>
       togglePostMark(client, author, target, 'favorite'),
   }

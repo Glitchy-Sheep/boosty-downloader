@@ -121,11 +121,11 @@ export function PostsScreen({
     },
     onSearch: () => sidebar.search(searchInput),
     onSidebar: sidebar.toggle,
-    onSeen: (id) => {
-      if (!noMatches) markActions.toggleSeen(id)
+    onSeen: (target) => {
+      if (!noMatches) markActions.toggleSeen(target)
     },
-    onFavorite: (id) => {
-      if (!noMatches) markActions.toggleFavorite(id)
+    onFavorite: (target) => {
+      if (!noMatches) markActions.toggleFavorite(target)
     },
   })
 
