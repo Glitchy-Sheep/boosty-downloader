@@ -76,7 +76,7 @@ Writes require `application/json`. When present, `Origin` and `Sec-Fetch-Site` m
 | Route | Body and result |
 | --- | --- |
 | `PUT /api/authors/{author}/posts/{id}/marks` | Exactly one of `{ "seen": true }` or `{ "favorite": true }`; returns the fresh post row and author totals. Use false to clear a mark. |
-| `POST /api/authors/{author}/marks` | `{ "seen": true, "filters": {} }`; applies the same normalized filters as the post list and returns `{ "count": N }` for actual changes. |
+| `POST /api/authors/{author}/marks` | `{ "seen": true, "filters": {}, "post_ids": ["id1", "id2"] }` applies the post list filters within the confirmed IDs and returns `{ "count": N }` for actual changes. |
 | `POST /api/authors/{author}/marks/selection` | `{ "post_ids": ["id1", "id2"], "seen": true }` returns `{ "count": N, "undo": "..." }`. The token is null when nothing changed. |
 | `POST /api/authors/{author}/marks/undo` | `{ "undo": "..." }` returns `{ "count": N }` for the marks actually restored. |
 | `GET /api/authors/{author}/marks/progress` | Active bulk state with `active`, nullable `total`, `completed` and `changed`; accepts no query parameters or body. |
@@ -98,7 +98,9 @@ An undo token belongs to one author in one viewer instance. The UI offers Undo f
 
 ## Bulk progress and failure recovery
 
-Bulk selection captures the filtered identities before changing their marks. Progress reports handled identities and actual changes separately, including no-ops in `completed`. During selection `total` is null. Poll progress while the POST is pending; its final response determines success. An idle progress response has `active=false`, null total and zero counts, and is not evidence of a successful POST.
+The viewer captures the full IDs of posts that would change when it opens the **Mark all** dialog. Both confirmation and retry send those same IDs and filters. The server only processes IDs still matching the filters at the start of the operation. An empty, null or duplicate list is invalid. The request body limit for this route is 4 MiB. For compatibility, clients that omit `post_ids` apply the filters to all matching posts at request time.
+
+Progress reports handled identities and actual changes separately, including no-ops in `completed`. During selection `total` is null. Poll progress while the POST is pending. Its final response determines success. An idle progress response has `active=false`, null total and zero counts.
 
 Filtered bulk marking, selection and undo share one active operation per author in a viewer instance. Another returns 409 with `marks_busy`. Disconnecting the browser does not cancel writes or release the active operation early. Shutdown waits for its worker. Progress state exists only during that operation.
 

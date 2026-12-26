@@ -135,6 +135,57 @@ async def test_bulk_uses_complete_filtered_snapshot_counts_changes_and_skips_loc
     ) == api.BulkMarksProgressResponse(active=False)
 
 
+async def test_confirmed_bulk_ignores_new_matches_on_save_and_retry(
+    http: _HTTPFixture,
+) -> None:
+    await http.client.put(_POST_MARK, json={'seen': True})
+    filters = {'unseen': True}
+    path = '/api/authors/writer/posts?unseen=1'
+    before = await (await http.client.get(path)).json()
+    assert [row['id'] for row in before['rows']] == [TEXT_ID]
+    request = {'seen': True, 'filters': filters, 'post_ids': [TEXT_ID]}
+
+    await http.client.put(_POST_MARK, json={'seen': False})
+    response = await http.client.post(_BULK_MARK, json=request)
+    assert response.status == 200
+    assert await response.json() == {'count': 1}
+    after = await (await http.client.get(path)).json()
+    assert [row['id'] for row in after['rows']] == [POST_ID]
+    retry = await http.client.post(_BULK_MARK, json=request)
+    assert await retry.json() == {'count': 0}
+    assert not (await _detail(http)).seen
+
+
+async def test_confirmed_bulk_requires_both_eligible_ids_and_matching_filters(
+    http: _HTTPFixture,
+) -> None:
+    response = await http.client.post(
+        _BULK_MARK,
+        json={
+            'seen': True,
+            'filters': {'tag': 'text'},
+            'post_ids': [POST_ID, TEXT_ID[:8], LOCKED_ID],
+        },
+    )
+    assert response.status == 200
+    assert await response.json() == {'count': 0}
+    assert (await _detail(http)).updated
+    remaining = await http.client.get('/api/authors/writer/posts?unseen=1')
+    assert (await remaining.json())['total'] == 2
+
+
+async def test_confirmed_bulk_accepts_large_timelines_and_full_ids(
+    http: _HTTPFixture,
+) -> None:
+    ids = [f'{n:08d}-1111-4111-8111-111111111111' for n in range(30_000)]
+    response = await http.client.post(
+        _BULK_MARK, json={'seen': True, 'filters': {}, 'post_ids': [*ids, TEXT_ID]}
+    )
+    assert response.status == 200
+    assert await response.json() == {'count': 1}
+    assert (await _detail(http)).updated
+
+
 async def test_bulk_honors_the_same_union_of_types_and_exact_tags_as_the_list(
     http: _HTTPFixture,
 ) -> None:
@@ -185,6 +236,10 @@ async def test_selection_and_undo_return_exact_counts_and_restore_updated(
 @pytest.mark.parametrize(
     ('route', 'body'),
     [
+        (_BULK_MARK, {'filters': {}, 'post_ids': [], 'seen': True}),
+        (_BULK_MARK, {'filters': {}, 'post_ids': None, 'seen': True}),
+        (_BULK_MARK, {'filters': {}, 'post_ids': [''], 'seen': True}),
+        (_BULK_MARK, {'filters': {}, 'post_ids': [POST_ID, POST_ID], 'seen': True}),
         (_SELECTION, {'post_ids': [], 'seen': True}),
         (_SELECTION, {'post_ids': [POST_ID, POST_ID], 'seen': True}),
         (_SELECTION, {'post_ids': [POST_ID], 'seen': 1}),
@@ -530,9 +585,11 @@ async def test_active_bulk_does_not_queue_progress_or_busy_behind_its_worker(
         _filters: PostFilters,
         *,
         seen: bool,
+        post_ids: frozenset[str] | None,
         progress: Callable[[BulkMarkProgress], None],
     ) -> int:
         assert seen
+        assert post_ids is None
         progress(BulkMarkProgress(2, 1, 1))
         loop.call_soon_threadsafe(entered.set)
         assert release.wait(5)
@@ -579,6 +636,7 @@ async def test_progress_is_visible_during_real_writes_and_disconnect_keeps_busy(
         filters: PostFilters,
         *,
         seen: bool,
+        post_ids: frozenset[str] | None,
         progress: Callable[[BulkMarkProgress], None] | None = None,
     ) -> int | None:
         def report(value: BulkMarkProgress) -> None:
@@ -588,7 +646,7 @@ async def test_progress_is_visible_during_real_writes_and_disconnect_keeps_busy(
                 entered.set()
                 assert release.wait(5)
 
-        return original(author, filters, seen=seen, progress=report)
+        return original(author, filters, seen=seen, post_ids=post_ids, progress=report)
 
     monkeypatch.setattr(http.library.reader, 'set_seen_many', held)
     caller = asyncio.create_task(

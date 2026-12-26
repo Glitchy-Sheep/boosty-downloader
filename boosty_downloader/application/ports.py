@@ -293,9 +293,10 @@ class LibraryReader(Protocol):
         filters: PostFilters,
         *,
         seen: bool,
+        post_ids: frozenset[str] | None = None,
         progress: Callable[[BulkMarkProgress], None] | None = None,
     ) -> int | None:
-        """Mark a fixed selection, reporting changes; unknown authors return None."""
+        """Mark matching posts within the given IDs. Unknown authors return None."""
         ...
 
     def set_seen_selection(

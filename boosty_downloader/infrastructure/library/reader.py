@@ -221,6 +221,7 @@ class JsonLibraryReader:
         filters: PostFilters,
         *,
         seen: bool,
+        post_ids: frozenset[str] | None = None,
         progress: Callable[[BulkMarkProgress], None] | None = None,
     ) -> int | None:
         """Update a fixed filtered selection with progress after each durable change."""
@@ -228,7 +229,7 @@ class JsonLibraryReader:
             if not locked:
                 return None
             return self._mutations.set_seen_many(
-                author, filters, seen=seen, progress=progress
+                author, filters, seen=seen, post_ids=post_ids, progress=progress
             )
 
     def set_seen_selection(

@@ -286,6 +286,37 @@ def test_bulk_uses_a_fixed_unseen_selection_and_reports_real_changes(
     )
 
 
+@pytest.mark.parametrize(
+    ('order', 'expected_first'),
+    [(PostOrder.newest, POST_ID), (PostOrder.oldest, TEXT_ID)],
+)
+def test_large_confirmed_bulk_follows_the_filtered_order(
+    library: ReadLibrary,
+    order: PostOrder,
+    expected_first: str,
+) -> None:
+    ids = {f'ab-{i}' for i in range(1000)} | {POST_ID, TEXT_ID}
+    first: list[str] = []
+
+    def observe(progress: BulkMarkProgress) -> None:
+        if progress.completed == 1:
+            first.extend(
+                post_id
+                for post_id in (POST_ID, TEXT_ID)
+                if _marks(library, post_id).seen_at == NOW
+            )
+
+    count = library.reader.set_seen_many(
+        'writer',
+        PostFilters(order=order),
+        post_ids=frozenset(ids),
+        seen=True,
+        progress=observe,
+    )
+    assert count == 2
+    assert first == [expected_first]
+
+
 @pytest.mark.parametrize('order', [PostOrder.oldest, PostOrder.newest])
 def test_bulk_combines_search_tag_favorite_and_order(
     library: ReadLibrary, order: PostOrder
