@@ -10,7 +10,10 @@ from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, TypeAlias
 
 from boosty_downloader.application import mappers
-from boosty_downloader.application.mappers.list import to_domain_list_style
+from boosty_downloader.application.mappers.list import (
+    iter_list_text,
+    to_domain_list_style,
+)
 from boosty_downloader.application.mappers.post_metadata import map_post_metadata
 from boosty_downloader.domain.post_data_chunks import (
     PostDataChunkAudio,
@@ -44,10 +47,6 @@ from boosty_downloader.infrastructure.boosty_api.models.post.post_data_types imp
     BoostyPostDataTextDTO,
     BoostyPostDataUnknownDTO,
 )
-from boosty_downloader.infrastructure.boosty_api.models.post.post_data_types.post_data_list import (
-    BoostyListItemType,
-    BoostyPostDataListItemDTO,
-)
 from boosty_downloader.infrastructure.boosty_api.models.post.post_data_types.post_data_text import (
     PARAGRAPH_END_MODIFIER,
 )
@@ -56,6 +55,9 @@ if TYPE_CHECKING:
     from datetime import timedelta
 
     from boosty_downloader.infrastructure.boosty_api.models.post.post import PostDTO
+    from boosty_downloader.infrastructure.boosty_api.models.post.post_data_types.post_data_list import (
+        BoostyPostDataListItemDTO,
+    )
     from boosty_downloader.infrastructure.boosty_api.models.post.post_data_types.post_data_ok_video import (
         BoostyOkVideoType,
     )
@@ -186,18 +188,7 @@ def _map_text(chunk: _TextDTO) -> list[TextContent]:
 
 
 def _map_list_item(item: BoostyPostDataListItemDTO) -> ListItem:
-    data: list[TextContent] = []
-    for chunk in item.data:
-        if chunk.type is BoostyListItemType.text:
-            data.extend(
-                _map_text(
-                    BoostyPostDataTextDTO(
-                        type='text',
-                        content=chunk.content,
-                        modificator=chunk.modificator or '',
-                    )
-                )
-            )
+    data = [block for part in iter_list_text(item) for block in _map_text(part)]
     return ListItem(data, [_map_list_item(nested) for nested in item.items])
 
 

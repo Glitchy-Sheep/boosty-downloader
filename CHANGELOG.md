@@ -56,6 +56,7 @@
 - Post folder names respect the 240-byte limit for long titles beginning with a Windows device name such as `CON.`
 - Attachment filenames use the same cleaning rules on Windows, Linux and macOS, including names with colons or backslashes. Unusually long extensions share the filename length budget
 - On Windows, a `.zip` attachment in `post.html` gets the archive icon like on Linux and macOS. Before, it got the generic file icon because Windows names the zip type differently
+- Saved lists keep link labels, formatting and destinations, including in nested items. Sync affected posts again to restore missing links while the posts are accessible.
 - The library index uses a pinned SQLite runtime with the WAL-reset fix for concurrent downloads and viewing. It works independently of the SQLite version supplied by Python.
 - Opening a post waits for SQLite to finish preparing shared memory when another process opens the same library.
 - Viewing a library during a download respects committed changes in the SQLite journal, including while SQLite copies pages into the main file.

@@ -32,7 +32,7 @@ from boosty_downloader.application.use_cases.download_single_post import (
     DownloadSinglePostUseCase,
 )
 from boosty_downloader.domain.content_types import DownloadContentTypeFilter
-from boosty_downloader.domain.stored_post import MediaStatus
+from boosty_downloader.domain.stored_post import ListBlock, MediaStatus, TextBlock
 from boosty_downloader.infrastructure.boosty_api.models.post.post import PostDTO
 from boosty_downloader.infrastructure.library.post_store import JsonPostStore
 from boosty_downloader.infrastructure.media_publication import PublishedFile
@@ -222,6 +222,36 @@ async def test_posts_without_selected_media_still_save_complete_body_and_page(
     if chunks:
         assert 'Readable text' in page or 'List item' in page
     assert media.mock_calls == []
+
+
+@pytest.mark.parametrize('label', ['lesson', '2026', '[]'])
+async def test_sync_restores_missing_list_link_without_downloading_the_file_again(
+    tmp_path: Path, media: Mock, label: str
+) -> None:
+    filters = [DownloadContentTypeFilter.files]
+    item: dict[str, object] = {'data': [text_chunk('See ')]}
+    chunks = [file_chunk(), {'type': 'list', 'items': [item]}]
+    first = _use_case(tmp_path, chunks, filters)
+    await first.execute()
+    first.finalize()
+
+    url = 'https://example.com/lesson'
+    link = {'type': 'link', 'content': label, 'url': url, 'explicit': True}
+    item['data'] = [text_chunk('See '), link]
+    refreshed = _use_case(tmp_path, chunks, filters)
+    await refreshed.execute()
+    refreshed.finalize()
+
+    block = _record(refreshed).blocks[-1]
+    assert isinstance(block, ListBlock)
+    text = block.items[0].data[-1]
+    assert isinstance(text, TextBlock)
+    (fragment,) = text.fragments
+    assert (fragment.text, fragment.link_url) == (label, url)
+    page = (refreshed.destination / 'post.html').read_text(encoding='utf-8')
+    assert f'href="{url}"' in page
+    assert label in page
+    media.download_file.assert_awaited_once()
 
 
 async def test_no_selected_filters_keeps_pending_media_without_downloading(
