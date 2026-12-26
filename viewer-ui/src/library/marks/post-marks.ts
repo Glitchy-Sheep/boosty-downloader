@@ -33,11 +33,8 @@ export function nextSeenMark(post: Pick<PostRow, 'access' | 'seen' | 'updated'>)
   return isPostUnread(post)
 }
 
-export function countMarkChanges(posts: readonly PostRow[], seen: boolean): number {
-  return posts.filter((post) => {
-    if (post.access === 'locked') return false
-    return seen ? isPostUnread(post) : post.seen
-  }).length
+export function wouldChangeSeen(post: PostRow, seen: boolean): boolean {
+  return seen ? isPostUnread(post) : post.access === 'open' && post.seen
 }
 
 export function postMarkChange(post: PostRow, kind: PostMarkKind): PostMarkChange {

@@ -13,6 +13,7 @@ export interface ViewerAPI {
   BulkMarksProgressResponse: BulkMarksProgressResponse
   BulkMarksRequest: BulkMarksRequest
   BulkMarksResult: BulkMarksResult
+  ConfirmedBulkMarksRequest: ConfirmedBulkMarksRequest
   ErrorBody: ErrorBody
   ErrorResponse: ErrorResponse
   FavoriteMarkRequest: FavoriteMarkRequest
@@ -101,6 +102,14 @@ export interface PostFilters {
  */
 export interface BulkMarksResult {
   count: number
+}
+/**
+ * Limit a filtered update to the posts shown in the confirmation.
+ */
+export interface ConfirmedBulkMarksRequest {
+  filters: PostFilters
+  post_ids: string[]
+  seen: boolean
 }
 /**
  * A stable machine code and a user-facing explanation.

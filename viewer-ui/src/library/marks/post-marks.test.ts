@@ -1,10 +1,10 @@
 import { expect, test } from 'vitest'
 
 import {
-  countMarkChanges,
   isPostUnread,
   nextSeenMark,
   postMarkChange,
+  wouldChangeSeen,
 } from '@/library/marks/post-marks'
 import { savedRow } from '@/test/post-fixtures'
 
@@ -23,7 +23,7 @@ test.each([
   })
 })
 
-test('counts actual seen changes, excluding locked and already matching posts', () => {
+test('identifies actual seen changes, excluding locked and already matching posts', () => {
   const rows = [
     { ...savedRow, id: 'new', seen: false },
     { ...savedRow, id: 'seen', seen: true },
@@ -31,9 +31,10 @@ test('counts actual seen changes, excluding locked and already matching posts', 
     { ...savedRow, id: 'locked', seen: false, access: 'locked' as const },
     { ...savedRow, id: 'locked-saved', seen: true, updated: true, access: 'locked' as const },
   ]
-  expect(countMarkChanges(rows, true)).toBe(2)
-  expect(countMarkChanges(rows, false)).toBe(2)
-  expect(countMarkChanges([], true)).toBe(0)
+  const targets = (seen: boolean) =>
+    rows.filter((row) => wouldChangeSeen(row, seen)).map((row) => row.id)
+  expect(targets(true)).toEqual(['new', 'updated'])
+  expect(targets(false)).toEqual(['seen', 'updated'])
   expect(isPostUnread({ ...savedRow, access: 'locked' })).toBe(false)
 })
 
