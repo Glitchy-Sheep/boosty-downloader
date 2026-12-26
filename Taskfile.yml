@@ -45,6 +45,11 @@ tasks:
     cmds:
       - uv sync
 
+  viewer:sample:
+    desc: Generate a synthetic local library for viewer development
+    cmds:
+      - uv run python scripts/sample_library.py {{.CLI_ARGS}}
+
   fix:
     desc: Auto-fix lint and formatting, then type check
     cmds:
@@ -242,3 +247,8 @@ tasks:
       PYTHONPATH: scripts
     cmds:
       - uv run python -m api_schema changes {{.CLI_ARGS}}
+
+  benchmark:library:
+    desc: "Measure the production library index: task benchmark:library -- /tmp/boosty-benchmark"
+    cmds:
+      - uv run python scripts/benchmark_library.py {{.CLI_ARGS}}
