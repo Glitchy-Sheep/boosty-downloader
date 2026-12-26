@@ -15,12 +15,17 @@ to the domain's PostDataChunkTextualList object:
 2. ...
 """
 
+from collections.abc import Iterator
+
 from boosty_downloader.application.mappers.link_header_text import (
     to_domain_text_chunk,
 )
 from boosty_downloader.domain.post_data_chunks import (
     PostDataChunkText,
     PostDataChunkTextualList,
+)
+from boosty_downloader.infrastructure.boosty_api.models.post.post_data_types.post_data_link import (
+    BoostyPostDataLinkDTO,
 )
 from boosty_downloader.infrastructure.boosty_api.models.post.post_data_types.post_data_list import (
     BoostyListItemType,
@@ -32,6 +37,27 @@ from boosty_downloader.infrastructure.boosty_api.models.post.post_data_types.pos
 from boosty_downloader.infrastructure.boosty_api.models.post.post_data_types.post_data_text import (
     BoostyPostDataTextDTO,
 )
+from boosty_downloader.infrastructure.boosty_api.models.unknown_value import (
+    BoostyUnknownValue,
+)
+
+
+def iter_list_text(
+    item: BoostyPostDataListItemDTO,
+) -> Iterator[BoostyPostDataLinkDTO | BoostyPostDataTextDTO]:
+    """Keep inline links and text in the author's order."""
+    for part in item.data:
+        if isinstance(part, BoostyPostDataLinkDTO):
+            yield part
+        elif part.type == BoostyUnknownValue(raw='link'):
+            # Preserve the label of an incomplete link without a destination.
+            yield BoostyPostDataLinkDTO(
+                type='link', content=part.content, url='', explicit=False
+            )
+        elif part.type is BoostyListItemType.text:
+            yield BoostyPostDataTextDTO(
+                type='text', content=part.content, modificator=part.modificator or ''
+            )
 
 
 def to_domain_list_chunk(post_list: BoostyPostDataListDTO) -> PostDataChunkTextualList:
@@ -41,21 +67,10 @@ def to_domain_list_chunk(post_list: BoostyPostDataListDTO) -> PostDataChunkTextu
         api_item: BoostyPostDataListItemDTO,
     ) -> PostDataChunkTextualList.ListItem:
         """Recursively convert API list item to domain list item."""
-        # Convert data items to domain text chunks
-        domain_data: list[PostDataChunkText] = []
-        for data_item in api_item.data:
-            if data_item.type is BoostyListItemType.text:
-                # Create proper DTO object for the text mapper
-                text_dto = BoostyPostDataTextDTO(
-                    type='text',
-                    content=data_item.content,
-                    modificator=data_item.modificator or '',
-                )
-                text_fragments = to_domain_text_chunk(text_dto)
-
-                # Create a PostDataChunkText with the text fragments
-                text_chunk = PostDataChunkText(text_fragments=text_fragments)
-                domain_data.append(text_chunk)
+        domain_data = [
+            PostDataChunkText(text_fragments=to_domain_text_chunk(part))
+            for part in iter_list_text(api_item)
+        ]
 
         # Recursively convert nested items
         nested_items = [

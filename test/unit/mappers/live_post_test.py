@@ -354,6 +354,36 @@ def test_rich_text_links_and_headers_keep_explicit_breaks_and_blank_blocks():
     ]
 
 
+@pytest.mark.parametrize('nested', [False, True])
+def test_list_keeps_link_between_text_fragments(*, nested: bool):
+    url = 'https://example.com/lesson?part=1&lang=en'
+    link = {
+        'type': 'link',
+        'url': url,
+        'explicit': True,
+        'content': json.dumps(['lesson', 'unstyled', [[2, 0, 6]]]),
+    }
+    item: dict[str, object] = {
+        'data': [text_chunk('See '), link, text_chunk(' today.')]
+    }
+    expected = ListItem(
+        data=[
+            TextBlock([TextFragment('See ')]),
+            TextBlock(
+                [TextFragment('lesson', link_url=url, style=TextStyle(italic=True))]
+            ),
+            TextBlock([TextFragment(' today.')]),
+        ]
+    )
+    if nested:
+        item = {'items': [item]}
+        expected = ListItem(data=[], nested_items=[expected])
+
+    live = _map_chunks([{'type': 'list', 'items': [item]}])
+
+    assert live.blocks == [ListBlock(items=[expected])]
+
+
 @pytest.mark.parametrize('style', ['ordered', 'checklist'])
 def test_nested_lists_keep_text_breaks_and_fall_back_for_unknown_style(style: str):
     live = _map_chunks(

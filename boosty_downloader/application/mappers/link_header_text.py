@@ -7,6 +7,7 @@ If the API responses change, this mapper may need to be updated accordingly.
 import json
 import re
 from dataclasses import replace
+from typing import TypeAlias
 
 from boosty_downloader.domain.post_data_chunks import PostDataChunkText
 from boosty_downloader.infrastructure.boosty_api.models.post.post_data_types import (
@@ -16,6 +17,10 @@ from boosty_downloader.infrastructure.boosty_api.models.post.post_data_types imp
 )
 from boosty_downloader.infrastructure.boosty_api.models.post.post_data_types.post_data_text import (
     PARAGRAPH_END_MODIFIER,
+)
+
+_TextDTO: TypeAlias = (
+    BoostyPostDataTextDTO | BoostyPostDataHeaderDTO | BoostyPostDataLinkDTO
 )
 
 
@@ -124,32 +129,27 @@ def _split_line_breaks(
     return [replace(fragment, text=piece) for piece in pieces]
 
 
-def _parse_content_field(
-    content: str, modificator: str = ''
-) -> list[PostDataChunkText.TextFragment]:
-    def _extract_content_field(content: str) -> tuple[str, str, list[list[int]]]:
-        r"""
-        Extract text, style info, and style array from the content field.
+def _extract_content_field(chunk: _TextDTO) -> tuple[str, str, list[list[int]]]:
+    """Decode Boosty rich text and keep plain link labels, including JSON numbers."""
+    try:
+        parsed = json.loads(chunk.content)
+    except json.JSONDecodeError:
+        return chunk.content, '', []
 
-        Boosty API returns "content" as a JSON-encoded string like this:
-        "[\"Hello, world!\", \"unstyled\", [[0, 0, 13]]"
+    if not isinstance(chunk, BoostyPostDataLinkDTO):
+        return parsed[0], parsed[1], parsed[2]
 
-        The first part is just a text string, the other two parts are style information:
-        - you can read about them in the _parse_style_array and _parse_header functions above.
-        """
-        try:
-            parsed = json.loads(content)
-            text = parsed[0]
-            style_info = parsed[1]
-            style_array = parsed[2]
-        except json.JSONDecodeError:
-            return content, '', []
-        else:
-            return text, style_info, style_array
+    match parsed:
+        case [str(text), str(style), list(), *_]:
+            return text, style, parsed[2]
+        case _:
+            return chunk.content, '', []
 
-    text, style_info, styles_array = _extract_content_field(content)
 
-    if modificator == PARAGRAPH_END_MODIFIER:
+def _parse_content_field(chunk: _TextDTO) -> list[PostDataChunkText.TextFragment]:
+    text, style_info, styles_array = _extract_content_field(chunk)
+
+    if getattr(chunk, 'modificator', '') == PARAGRAPH_END_MODIFIER:
         text += '\n'
 
     header_level = _parse_header(style_info)
@@ -159,9 +159,7 @@ def _parse_content_field(
 
 
 def to_domain_text_chunk(
-    api_textual_dto: BoostyPostDataTextDTO
-    | BoostyPostDataHeaderDTO
-    | BoostyPostDataLinkDTO,
+    api_textual_dto: _TextDTO,
 ) -> list[PostDataChunkText.TextFragment]:
     """
     Convert API textual data chunks to domain text fragments.
@@ -169,11 +167,9 @@ def to_domain_text_chunk(
     It uses the PostDataText, PostDataHeader, or PostDataLink DTOs
     to extract the content and convert it to a list of domain text fragments.
     """
-    modificator = getattr(api_textual_dto, 'modificator', '')
-    text_fragments = _parse_content_field(api_textual_dto.content, modificator)
+    text_fragments = _parse_content_field(api_textual_dto)
 
-    # Attach link information to the text fragments if any is present
-    if isinstance(api_textual_dto, BoostyPostDataLinkDTO):
+    if isinstance(api_textual_dto, BoostyPostDataLinkDTO) and api_textual_dto.url:
         for fragment in text_fragments:
             fragment.link_url = api_textual_dto.url
 

@@ -84,6 +84,7 @@ def test_run_summary_lists_everything_and_asks_to_report():
 
     assert summary is not None
     assert 'broken post' in summary
+    assert 'Unknown content may be missing from saved posts.' in summary
     assert "data[0].type = 'novel_thing'" in summary
     assert GITHUB_ISSUES_URL in summary
 
