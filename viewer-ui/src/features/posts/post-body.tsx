@@ -22,6 +22,7 @@ type PostBodyProps = {
   media: MediaItem[]
   photoSource: PhotoSource
   query: string | undefined
+  titleMatched?: boolean
   onClearSearch: () => void
   savePosition: SavePosition
   onNavigate: (href: string) => void
@@ -35,6 +36,7 @@ export function PostBody({
   media,
   photoSource,
   query,
+  titleMatched = false,
   onClearSearch,
   savePosition,
   onNavigate,
@@ -112,7 +114,12 @@ export function PostBody({
   return (
     <>
       {searchWords(query).length > 0 && (
-        <HitsBar key={search.revision} hits={search.hits} onClear={onClearSearch} />
+        <HitsBar
+          key={search.revision}
+          hits={search.hits}
+          titleMatched={titleMatched}
+          onClear={onClearSearch}
+        />
       )}
       {!html.trim() && <p className="text-muted-foreground">This post has no text or media.</p>}
       <SavedHtml html={html} rootRef={rootRef} />
@@ -145,7 +152,15 @@ const SavedHtml = memo(function SavedHtml({
   return <div ref={rootRef} className="post-body" dangerouslySetInnerHTML={{ __html: html }} />
 })
 
-function HitsBar({ hits, onClear }: { hits: SearchHit[]; onClear: () => void }) {
+function HitsBar({
+  hits,
+  titleMatched,
+  onClear,
+}: {
+  hits: SearchHit[]
+  titleMatched: boolean
+  onClear: () => void
+}) {
   const [index, setIndex] = useState(0)
   useEffect(() => {
     const current = hits[index]
@@ -158,7 +173,9 @@ function HitsBar({ hits, onClear }: { hits: SearchHit[]; onClear: () => void }) 
   }, [hits, index])
   const label = hits.length
     ? `Match ${index + 1} of ${hits.length} in the text`
-    : 'No matches in the text'
+    : titleMatched
+      ? 'Match in the title'
+      : 'No matches in the text'
   const buttonClass =
     'grid size-10 shrink-0 place-items-center rounded-md outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-35 md:size-[30px]'
   return (

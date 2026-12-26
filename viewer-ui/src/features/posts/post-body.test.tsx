@@ -102,6 +102,13 @@ describe('PostBody', () => {
     expect(pause).toHaveBeenCalledOnce()
   })
 
+  it('distinguishes a title-only search result from a missing match', () => {
+    render(<PostBody {...defaults} html="<p>Different body</p>" query="shader" titleMatched />)
+    expect(screen.getByText('Match in the title')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Previous match' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Next match' })).toBeDisabled()
+  })
+
   it('does not claim a title match when only the list or another field matched', () => {
     render(<PostBody {...defaults} html="<p>Different body</p>" query="absent" />)
     expect(screen.getByText('No matches in the text')).toBeInTheDocument()
