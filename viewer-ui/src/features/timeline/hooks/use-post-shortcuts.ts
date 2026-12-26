@@ -5,14 +5,15 @@ import type {
   PostShortcutTarget,
 } from '@/features/timeline/post-shortcut-context'
 import { acceptsPostShortcut, postShortcut } from '@/features/timeline/post-shortcuts'
+import type { PostRow } from '@/library/model/api.gen'
 
 type PostShortcutOptions = {
   readContext: () => PostShortcutContext | null
   onPost: (target: PostShortcutTarget) => void
   onSearch: () => void
   onSidebar?: (() => void) | undefined
-  onSeen: (postId: string) => void
-  onFavorite: (postId: string) => void
+  onSeen: (target: PostRow) => void
+  onFavorite: (target: PostRow) => void
 }
 
 /** Read current navigation state for every key, including synchronous repeated presses. */
@@ -42,10 +43,10 @@ export function usePostShortcuts({
     }
     if (document.querySelector('[data-post-selecting]')) return
     if (action === 'seen' || action === 'favorite') {
-      if (!context.postId) return
+      if (!context.row) return
       event.preventDefault()
-      if (action === 'seen') onSeen(context.postId)
-      else onFavorite(context.postId)
+      if (action === 'seen') onSeen(context.row)
+      else onFavorite(context.row)
       return
     }
     const post = context.neighbours?.[action]

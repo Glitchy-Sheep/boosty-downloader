@@ -94,6 +94,7 @@
 - Retries reuse the access observation from the last Boosty response.
 - The viewer rejects unsupported response encodings before saving marks, playback or undo. Selection and bulk updates accept the same 4 MiB request limit.
 - When two players show the same track, a seek in the paused player no longer prevents the playing copy from saving later progress.
+- The `S` and `F` shortcuts use the latest available marks for the selected post during fast navigation. Search results that match only the title say so in the reader.
 
 ## 4.3.0
 

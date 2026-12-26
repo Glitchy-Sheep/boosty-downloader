@@ -182,6 +182,40 @@ for (const layout of [
   }
 }
 
+test('J then S uses the refreshed row while a previous detail is still cached', async ({
+  page,
+  marks,
+}) => {
+  await openPost(page, marks, POST.updated, 'tag=keyboard')
+  await page.keyboard.press('k')
+  await expect(pane(page).getByRole('heading', { level: 1 })).toHaveText('Unseen stream')
+  const updated = row(page, POST.updated)
+  await updated.locator('[data-post-id]').click({ button: 'right' })
+  await page.getByRole('menuitem', { name: 'Mark as seen', exact: true }).click()
+  await expect(sidebar(page).getByRole('button', { name: 'Undo' })).toBeVisible()
+  await expect(updated.getByText('Updated', { exact: true })).toHaveCount(0)
+  expect(await detail(page, marks, POST.updated)).toMatchObject({ seen: true, updated: false })
+
+  const held = gate()
+  const url = `${marks.origin}${API}/posts/${POST.updated}`
+  await page.route(url, async (route) => {
+    await held.promise
+    await route.continue()
+  })
+  try {
+    const write = page.waitForRequest(`${url}/marks`, { timeout: 5000 })
+    await physicalKeys(page, [
+      { code: 'KeyJ', key: 'j' },
+      { code: 'KeyS', key: 's' },
+    ])
+    expect((await write).postDataJSON()).toEqual({ seen: false })
+  } finally {
+    held.release()
+  }
+  await expect.poll(async () => (await detail(page, marks, POST.updated)).seen).toBe(false)
+  expect((await detail(page, marks, POST.unseen)).seen).toBe(false)
+})
+
 test('a title-only result explains why the post matched the search', async ({ page, marks }) => {
   await openPost(page, marks, POST.unseen, 'q=Unseen')
   const banner = pane(page).getByRole('search', { name: 'Search in this post' })

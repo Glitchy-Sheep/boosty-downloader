@@ -10,6 +10,7 @@ import {
 import {
   acceptPostMark,
   applyPostMark,
+  cachedPostMarkRequest,
   createPostMarkRequest,
   rollbackPostMark,
 } from '@/library/marks/mark-cache'
@@ -27,6 +28,65 @@ function seededCache() {
   client.setQueryData(postsQuery('studio', { fav: 1 }).queryKey, savedList)
   return client
 }
+
+test('shortcut marks use the exact filtered row over a stale detail', () => {
+  const client = seededCache()
+  client.setQueryData(postQuery('studio', savedPost.id).queryKey, {
+    ...savedPost,
+    seen: true,
+    updated: true,
+    favorite: true,
+  })
+  const row = { ...savedRow, seen: true, updated: false, favorite: false }
+  expect(cachedPostMarkRequest(client, 'studio', row, 'seen')?.change).toEqual({
+    kind: 'seen',
+    previous: { seen: true, updated: false },
+    next: { seen: false, updated: false },
+  })
+  expect(cachedPostMarkRequest(client, 'studio', row, 'favorite')?.change).toEqual({
+    kind: 'favorite',
+    previous: false,
+    next: true,
+  })
+  expect(
+    cachedPostMarkRequest(client, 'studio', { ...row, access: 'locked' }, 'seen'),
+  ).toBeUndefined()
+})
+
+test.each(['confirm', 'rollback'])(
+  'a partial mark cannot refresh an invalidated list or detail on %s',
+  async (outcome) => {
+    const client = createQueryClient()
+    const detail = postQuery('studio', savedPost.id).queryKey
+    const list = postsQuery('studio', {}).queryKey
+    client.setQueryData(detail, savedPost, { updatedAt: 123 })
+    client.setQueryData(list, savedList, { updatedAt: 123 })
+    await client.invalidateQueries()
+    function expectInvalidated() {
+      for (const key of [detail, list]) {
+        expect(client.getQueryState(key)).toMatchObject({ isInvalidated: true, dataUpdatedAt: 123 })
+      }
+    }
+    const request = createPostMarkRequest(client, 'studio', savedRow, 'favorite')
+    const context = applyPostMark(client, request)
+    expectInvalidated()
+    if (outcome === 'confirm') {
+      acceptPostMark(
+        client,
+        request,
+        { author: savedAuthor, post: { ...savedRow, favorite: false } },
+        context,
+        false,
+      )
+    } else {
+      rollbackPostMark(client, request, context)
+    }
+    expectInvalidated()
+    expect(client.getQueryData(detail)?.favorite).toBe(outcome === 'rollback')
+    expect(client.getQueryData(list)?.rows[0]?.favorite).toBe(outcome === 'rollback')
+    client.clear()
+  },
+)
 
 test('optimistic unfavorite keeps filtered rows, month counts and author counts coherent', () => {
   const client = seededCache()

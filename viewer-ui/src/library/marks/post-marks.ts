@@ -6,7 +6,7 @@ import type { MediaPost, PostRow } from '@/library/model/api.gen'
 export type PostMarkMembership = { key: QueryKey; row: PostRow }
 
 export type PostMarkKind = 'seen' | 'favorite'
-export type PostMarkTarget = string | Pick<PostRow, 'id' | 'access' | 'favorite'>
+export type PostMarkTarget = string | PostRow | Pick<PostRow, 'id' | 'access' | 'favorite'>
 type PostSeenState = Pick<PostRow, 'seen' | 'updated'>
 
 export type PostMarkChange =

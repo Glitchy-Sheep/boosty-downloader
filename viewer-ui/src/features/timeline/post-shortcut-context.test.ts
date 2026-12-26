@@ -1,7 +1,11 @@
+import { MutationObserver, QueryObserver } from '@tanstack/react-query'
 import { afterEach, expect, test } from 'vitest'
 
 import { readPostShortcutContext } from '@/features/timeline/post-shortcut-context'
 import { createQueryClient, postQuery, postsQuery } from '@/library/data/queries'
+import { applyPostMark, createPostMarkRequest } from '@/library/marks/mark-cache'
+import { markMutationKeys } from '@/library/marks/mark-keys'
+import type { PostMarkRequest } from '@/library/marks/post-marks'
 import type { PostRow } from '@/library/model/api.gen'
 import type { Filters } from '@/library/model/filters'
 import { stringifyViewerSearch } from '@/library/model/url-search'
@@ -44,14 +48,86 @@ test('uses the exact query list and preserves all eight normalized filters', () 
     order: 'oldest',
   }
   cacheList([last, current, first], filters)
+  client.setQueryData(postQuery('studio', current.id).queryKey, {
+    ...savedPost,
+    ...current,
+    favorite: !current.favorite,
+  })
   expect(read('/a/studio/p/current', filters)).toEqual({
     author: 'studio',
     postId: 'current',
+    row: current,
     filters,
     neighbours: { previous: last, next: first },
   })
   expect(read()?.neighbours).toBeNull()
 })
+
+test('a bulk update invalidates the previous filter without losing navigation', async () => {
+  const { queryKey } = cacheList()
+  await client.invalidateQueries({ queryKey, refetchType: 'none' })
+  expect(read()?.neighbours).toEqual({ previous: first, next: last })
+  expect(read()?.row).toBeNull()
+  const detail = postQuery('studio', current.id)
+  client.setQueryData(detail.queryKey, { ...savedPost, ...current, seen: true })
+  expect(read()?.row).toMatchObject({ id: current.id, seen: true })
+  await client.invalidateQueries({ queryKey: detail.queryKey, refetchType: 'none' })
+  expect(read()?.row).toBeNull()
+})
+
+test('uses the newer of the open post and its current list when another viewer changes a mark', () => {
+  const detail = postQuery('studio', current.id)
+  const changed = { ...savedPost, ...current, favorite: !current.favorite }
+  const { queryKey } = cacheList()
+  client.setQueryData(detail.queryKey, changed, { updatedAt: Date.now() + 1 })
+  const observer = new QueryObserver(client, { ...detail, refetchOnMount: false })
+  const unsubscribe = observer.subscribe(() => {})
+  try {
+    expect(read()?.row?.favorite).toBe(changed.favorite)
+    client.setQueryData(
+      queryKey,
+      { rows: [current], total: 1, months: [] },
+      { updatedAt: Date.now() + 2 },
+    )
+    expect(read()?.row?.favorite).toBe(current.favorite)
+  } finally {
+    unsubscribe()
+  }
+})
+
+test.each(['seen', 'favorite'] as const)(
+  'retains a second shortcut while %s hides the row and its detail is still loading',
+  async (kind) => {
+    const filters = { unseen: 1, fav: 1 } as const
+    const post = { ...current, favorite: true, seen: false, updated: false }
+    const { queryKey } = cacheList([post], filters)
+    const target = () => read('/a/studio/p/current', filters)?.row
+    const request = createPostMarkRequest(client, 'studio', post, kind)
+    const observer = new MutationObserver(client, {
+      mutationKey: markMutationKeys.single('studio', post.id, kind),
+      onMutate: (variables: PostMarkRequest) => applyPostMark(client, variables),
+      mutationFn: async () => {
+        expect(client.getQueryData(queryKey)?.rows).toEqual([])
+        expect(target()).toEqual(post)
+        const detail = postQuery('studio', post.id).queryKey
+        client.setQueryData(
+          detail,
+          { ...savedPost, ...post, favorite: false, seen: true },
+          { updatedAt: 1 },
+        )
+        expect(target()).toEqual(post)
+        client.removeQueries({ queryKey: detail })
+      },
+      onSuccess: (_result, _variables, context) => {
+        if (!context) throw new Error('Missing mark context')
+        context.phase = 'refreshing'
+        expect(target()).toEqual(post)
+      },
+    })
+    await observer.mutate(request)
+    expect(target()).toBeNull()
+  },
+)
 
 test('a retained detail locates a selected post excluded from the current list', () => {
   cacheList([first, last])
