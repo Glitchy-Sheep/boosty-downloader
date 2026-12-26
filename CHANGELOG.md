@@ -74,6 +74,7 @@
 - If access expires during the first download, the saved body and available files still get an offline page. Existing pages are preserved.
 - The failure log distinguishes external videos that share a URL path without printing private query parameters.
 - Retries reuse the access observation from the last Boosty response.
+- The viewer rejects unsupported response encodings before saving marks, playback or undo. Selection and bulk updates accept the same 4 MiB request limit.
 
 ## 4.3.0
 

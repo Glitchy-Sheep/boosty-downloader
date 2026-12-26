@@ -82,6 +82,15 @@ def select_encoding(
     return None
 
 
+def json_encoding(request: web.Request) -> ContentEncoding:
+    """Choose a supported JSON encoding or reject an unrepresentable response."""
+    header = ','.join(request.headers.getall('Accept-Encoding', []))
+    encoding = select_encoding(header, _JSON_ENCODINGS)
+    if encoding is None:
+        raise web.HTTPNotAcceptable(text='No acceptable response encoding.')
+    return encoding
+
+
 def _compress_json(request: web.Request, response: web.StreamResponse) -> None:
     if not isinstance(response, web.Response):
         return
@@ -90,10 +99,7 @@ def _compress_json(request: web.Request, response: web.StreamResponse) -> None:
         or 'Content-Encoding' in response.headers
     ):
         return
-    header = ','.join(request.headers.getall('Accept-Encoding', []))
-    encoding = select_encoding(header, _JSON_ENCODINGS)
-    if encoding is None:
-        raise web.HTTPNotAcceptable(text='No acceptable response encoding.')
+    encoding = json_encoding(request)
     response.headers.add('Vary', 'Accept-Encoding')
     if encoding != ContentEncoding.identity:
         response.enable_compression(force=ContentCoding(encoding.value))

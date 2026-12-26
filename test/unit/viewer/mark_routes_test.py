@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
@@ -43,6 +44,7 @@ _BULK_MARK = '/api/authors/writer/marks'
 _SELECTION = f'{_BULK_MARK}/selection'
 _UNDO = f'{_BULK_MARK}/undo'
 _PROGRESS = f'{_BULK_MARK}/progress'
+_NO_ENCODING = {'Accept-Encoding': 'br, identity;q=0'}
 _POSITION = f'/api/authors/writer/media/{media_identity(POST_ID, AUDIO_ID)}/position'
 
 
@@ -186,6 +188,39 @@ async def test_confirmed_bulk_accepts_large_timelines_and_full_ids(
     assert (await _detail(http)).updated
 
 
+async def test_selection_accepts_the_same_large_timeline_and_can_undo(
+    http: _HTTPFixture,
+) -> None:
+    ids = [f'{n:08d}-1111-4111-8111-111111111111' for n in range(30_000)]
+    response = await http.client.post(
+        _SELECTION, json={'seen': True, 'post_ids': [*ids, POST_ID]}
+    )
+    assert response.status == 200
+    receipt = api.SelectionResult.model_validate(await response.json())
+    assert receipt.count == 1
+    assert receipt.undo
+    undo = await http.client.post(_UNDO, json={'undo': receipt.undo})
+    assert await undo.json() == {'count': 1}
+    assert (await _detail(http)).updated
+
+
+@pytest.mark.parametrize('route', [_SELECTION, _BULK_MARK])
+async def test_large_mark_requests_are_still_bounded(
+    http: _HTTPFixture, route: str
+) -> None:
+    fields: dict[str, object] = {'post_ids': [POST_ID], 'seen': True}
+    if route == _BULK_MARK:
+        fields['filters'] = {}
+    body = json.dumps(fields).encode().ljust(4 * 1024 * 1024)
+    headers = {'Content-Type': 'application/json'}
+    response = await http.client.post(route, data=body + b' ', headers=headers)
+    assert response.status == 413
+    assert (await _detail(http)).updated
+    response = await http.client.post(route, data=body, headers=headers)
+    assert response.status == 200
+    assert not (await _detail(http)).updated
+
+
 async def test_bulk_honors_the_same_union_of_types_and_exact_tags_as_the_list(
     http: _HTTPFixture,
 ) -> None:
@@ -200,6 +235,44 @@ async def test_bulk_honors_the_same_union_of_types_and_exact_tags_as_the_list(
     assert await response.json() == {'count': 1}
     remaining = await http.client.get('/api/authors/writer/posts?unseen=1')
     assert [row['id'] for row in (await remaining.json())['rows']] == [TEXT_ID]
+
+
+@pytest.mark.parametrize(
+    ('method', 'route', 'body'),
+    [
+        ('PUT', _POST_MARK, {'favorite': False}),
+        ('PUT', _POSITION, {'seconds': 25, 'duration': 90}),
+        ('POST', _BULK_MARK, {'seen': True, 'filters': {}}),
+    ],
+)
+async def test_unacceptable_encoding_rejects_writes_before_mutation(
+    http: _HTTPFixture, method: str, route: str, body: dict[str, object]
+) -> None:
+    before = http.library.reader.get_marks('writer', POST_ID)
+    response = await http.client.request(method, route, json=body, headers=_NO_ENCODING)
+    assert response.status == 406
+    assert http.library.reader.get_marks('writer', POST_ID) == before
+
+
+async def test_unacceptable_encoding_preserves_selection_and_undo(
+    http: _HTTPFixture,
+) -> None:
+    selection = {'post_ids': [POST_ID], 'seen': True}
+    rejected = await http.client.post(_SELECTION, json=selection, headers=_NO_ENCODING)
+    assert rejected.status == 406
+    assert (await _detail(http)).updated
+
+    response = await http.client.post(_SELECTION, json=selection)
+    receipt = api.SelectionResult.model_validate(await response.json())
+    assert receipt.count == 1
+    assert receipt.undo
+    undo = {'undo': receipt.undo}
+    rejected = await http.client.post(_UNDO, json=undo, headers=_NO_ENCODING)
+    assert rejected.status == 406
+    assert not (await _detail(http)).updated
+    response = await http.client.post(_UNDO, json=undo)
+    assert await response.json() == {'count': 1}
+    assert (await _detail(http)).updated
 
 
 async def test_selection_and_undo_return_exact_counts_and_restore_updated(

@@ -10,6 +10,7 @@ from aiohttp import web
 from pydantic import TypeAdapter
 
 from boosty_downloader.viewer import api_models as api
+from boosty_downloader.viewer.compression import json_encoding
 from boosty_downloader.viewer.mapping import author_response, post_response
 from boosty_downloader.viewer.mark_progress import BulkMarksCoordinator, MarksBusyError
 from boosty_downloader.viewer.media_identity import decode_media_identity
@@ -32,6 +33,16 @@ _BULK_REQUEST = TypeAdapter(api.ConfirmedBulkMarksRequest | api.BulkMarksRequest
 _SELECTION_REQUEST = TypeAdapter(api.SelectionRequest)
 _UNDO_REQUEST = TypeAdapter(api.UndoRequest)
 _POSITION_REQUEST = TypeAdapter(api.PositionRequest)
+
+
+async def _read_update(
+    request: web.Request, adapter: TypeAdapter[_Result], *, bulk: bool = False
+) -> _Result:
+    """Only apply changes when the client can receive the JSON receipt."""
+    json_encoding(request)
+    if bulk:
+        request = request.clone(client_max_size=_BULK_BODY_LIMIT)
+    return await read_body(request, adapter)
 
 
 def _author_name(request: web.Request) -> str:
@@ -64,7 +75,7 @@ class MarkRoutes:
         await self.coordinator.close()
 
     async def mark(self, request: web.Request) -> web.Response:
-        body = await read_body(request, _MARK_REQUEST)
+        body = await _read_update(request, _MARK_REQUEST)
         return await asyncio.to_thread(
             self._mark, _author_name(request), request.match_info['post_id'], body
         )
@@ -85,9 +96,7 @@ class MarkRoutes:
         )
 
     async def bulk(self, request: web.Request) -> web.Response:
-        body = await read_body(
-            request.clone(client_max_size=_BULK_BODY_LIMIT), _BULK_REQUEST
-        )
+        body = await _read_update(request, _BULK_REQUEST, bulk=True)
         post_ids = (
             frozenset(body.post_ids)
             if isinstance(body, api.ConfirmedBulkMarksRequest)
@@ -107,7 +116,7 @@ class MarkRoutes:
         return model_response(api.BulkMarksResult(count=count))
 
     async def selection(self, request: web.Request) -> web.Response:
-        body = await read_body(request, _SELECTION_REQUEST)
+        body = await _read_update(request, _SELECTION_REQUEST, bulk=True)
         author = _author_name(request)
         result = await self._run_bulk(
             author,
@@ -122,7 +131,7 @@ class MarkRoutes:
         return response
 
     async def undo(self, request: web.Request) -> web.Response:
-        body = await read_body(request, _UNDO_REQUEST)
+        body = await _read_update(request, _UNDO_REQUEST)
         author = _author_name(request)
         count = await self._run_bulk(
             author,
@@ -158,7 +167,7 @@ class MarkRoutes:
         return self.coordinator.progress(author)
 
     async def position(self, request: web.Request) -> web.Response:
-        body = await read_body(request, _POSITION_REQUEST)
+        body = await _read_update(request, _POSITION_REQUEST)
         identity = decode_media_identity(request.match_info['media_id'])
         return await asyncio.to_thread(
             self._position, _author_name(request), identity, body
