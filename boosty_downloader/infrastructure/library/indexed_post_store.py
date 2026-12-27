@@ -9,6 +9,7 @@ from boosty_downloader.infrastructure.library.post_store import JsonPostStore
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Collection
+    from contextlib import AbstractContextManager
     from pathlib import Path
 
     from boosty_downloader.domain.library import LocatedPost
@@ -36,6 +37,10 @@ class IndexedJsonPostStore:
     def prepare(self) -> None:
         """Prepare optional indexing once after the library has been initialized."""
         self._writer.prepare()
+
+    def write_session(self) -> AbstractContextManager[None]:
+        """Share one optional index connection across this command's saves."""
+        return self._writer.write_session()
 
     def find_post(self, author: str, post_id: str) -> LocatedPost | None:
         return self._store.find_post(author, post_id)

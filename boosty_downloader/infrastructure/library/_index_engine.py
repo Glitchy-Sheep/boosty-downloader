@@ -149,8 +149,16 @@ def _validate_file(path: Path) -> stat_result | None:
     return info
 
 
+def require_unchanged_owner(connection: Connection) -> None:
+    """Recheck the application ID verified when this connection was opened."""
+    identifier = connection.exec_driver_sql('PRAGMA application_id').scalar_one()
+    if identifier != connection.info['application_id']:
+        message = 'Index ownership changed during a write session.'
+        raise UnsafeIndexPathError(message)
+
+
 def make_index_engine(path: Path, *, writable: bool) -> Engine:
-    """Use one short-lived connection per operation and explicit transactions."""
+    """Use explicitly scoped connections and transactions."""
     mode = 'rw' if writable else 'ro'
     uri = f'{database_uri(path)}?mode={mode}'
 
@@ -175,11 +183,11 @@ def make_index_engine(path: Path, *, writable: bool) -> Engine:
     )
 
     @event.listens_for(engine, 'connect')
-    def configure(connection: dbapi2.Connection, _record: ConnectionPoolEntry) -> None:
+    def configure(connection: dbapi2.Connection, record: ConnectionPoolEntry) -> None:
         connection.isolation_level = None
         with connection:
             connection.execute('PRAGMA foreign_keys=ON').close()
-            require_index_owner(connection)
+            record.info['application_id'] = require_index_owner(connection)
             if writable:
                 connection.execute('PRAGMA journal_mode=WAL').close()
                 connection.execute('PRAGMA synchronous=NORMAL').close()

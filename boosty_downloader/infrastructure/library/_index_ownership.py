@@ -100,13 +100,13 @@ def _require_legacy_schema(path: Path) -> None:
         raise UnsafeIndexPathError(_UNRECOGNIZED) from error
 
 
-def require_index_owner(database: dbapi2.Connection) -> None:
+def require_index_owner(database: dbapi2.Connection) -> int:
     """Recognize legacy indexes only by their distinctive schema and metadata."""
-    identifier = database.execute('PRAGMA application_id').fetchone()[0]
+    identifier = int(database.execute('PRAGMA application_id').fetchone()[0])
     if identifier == int.from_bytes(_APPLICATION_ID, 'big'):
-        return
+        return identifier
     if identifier == 0 and _is_legacy_index(database):
-        return
+        return identifier
     raise UnsafeIndexPathError(_UNRECOGNIZED)
 
 

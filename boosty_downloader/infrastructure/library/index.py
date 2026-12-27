@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from enum import Enum
 from functools import lru_cache
 from itertools import islice
+from os.path import samestat
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import TYPE_CHECKING, Final
@@ -19,6 +20,7 @@ from boosty_downloader.infrastructure.library._index_engine import (
     INDEX_SIDECAR_SUFFIXES,
     check_index_support,
     make_index_engine,
+    require_unchanged_owner,
     validate_index_path,
 )
 from boosty_downloader.infrastructure.library._index_marks import write_marks_if_current
@@ -113,8 +115,8 @@ class _IndexLocation:
 
 
 @dataclass(frozen=True, slots=True)
-class MarkBatch:
-    """One connection with a separate durable transaction for each selected post."""
+class IndexWriteBatch:
+    """One writer connection with a separate transaction for each saved change."""
 
     location: _IndexLocation
     identity: stat_result
@@ -122,15 +124,13 @@ class MarkBatch:
 
     @contextmanager
     def transaction(self) -> Generator[Connection]:
-        """Do not publish another mark if the shared cache was moved or repurposed."""
+        """Stop writing if the shared cache was moved or repurposed."""
         current = self.location.database.lstat()
-        if (current.st_dev, current.st_ino) != (
-            self.identity.st_dev,
-            self.identity.st_ino,
-        ):
-            message = 'Index replaced during mark update; prepare the library again'
+        if not samestat(current, self.identity):
+            message = 'Index replaced during write. Prepare the library again.'
             raise IndexNotPreparedError(message)
         with self.connection.begin():
+            require_unchanged_owner(self.connection)
             _require_current_metadata(self.connection, self.location.root)
             yield self.connection
 
@@ -213,9 +213,11 @@ class LibraryIndex:
         with self._write_connection() as connection:
             write_author(connection, author)
 
-    def upsert_author_metadata(self, author: AuthorProjection) -> None:
+    def upsert_author_metadata(
+        self, author: AuthorProjection, *, batch: IndexWriteBatch | None = None
+    ) -> None:
         """Refresh author details without claiming access rows were synchronized."""
-        with self._write_connection() as connection:
+        with self._write_connection(batch) as connection:
             write_author_metadata(connection, author)
 
     def update_access(
@@ -224,9 +226,10 @@ class LibraryIndex:
         read_access: Callable[[], tuple[AuthorProjection, PostProjection | None]],
         *,
         previous_locked_fingerprint: SourceFingerprint | None,
+        batch: IndexWriteBatch | None = None,
     ) -> None:
         """Commit one access observation and its source version atomically."""
-        with self._write_connection() as connection:
+        with self._write_connection(batch) as connection:
             author, post = read_access()
             write_access_update(
                 connection,
@@ -236,20 +239,25 @@ class LibraryIndex:
                 previous_locked_fingerprint=previous_locked_fingerprint,
             )
 
-    def upsert_post(self, read_post: Callable[[], PostProjection]) -> None:
+    def upsert_post(
+        self,
+        read_post: Callable[[], PostProjection],
+        *,
+        batch: IndexWriteBatch | None = None,
+    ) -> None:
         """Read under the write lock so a late download retains committed marks."""
-        with self._write_connection() as connection:
+        with self._write_connection(batch) as connection:
             post = read_post()
             write_posts(connection, [post])
             refresh_author_counts(connection, author=post.metadata.author)
 
     @contextmanager
-    def mark_batch(self) -> Generator[MarkBatch]:
-        """Bind one selection to the current index without holding a lock between posts."""
+    def write_batch(self) -> Generator[IndexWriteBatch]:
+        """Keep the prepared index open without holding a lock between writes."""
         location = self._location()
         identity = location.database.lstat()
         with _engine(location.database, writable=True).connect() as connection:
-            yield MarkBatch(location, identity, connection)
+            yield IndexWriteBatch(location, identity, connection)
 
     def update_marks(
         self,
@@ -278,8 +286,17 @@ class LibraryIndex:
             refresh_author_counts(connection, author=author)
 
     @contextmanager
-    def _write_connection(self) -> Generator[Connection]:
+    def _write_connection(
+        self, batch: IndexWriteBatch | None = None
+    ) -> Generator[Connection]:
         location = self._location()
+        if batch is not None:
+            if location != batch.location:
+                message = 'The active writer belongs to a different index.'
+                raise IndexNotPreparedError(message)
+            with batch.transaction() as connection:
+                yield connection
+            return
         if not location.database.exists():
             self._rebuild(location, IndexStatus.missing)
         with _connection(location.database, writable=True) as connection:

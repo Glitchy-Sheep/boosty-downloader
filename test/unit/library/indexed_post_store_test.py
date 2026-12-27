@@ -4,13 +4,14 @@ from __future__ import annotations
 
 import asyncio
 import os
+from contextlib import closing
 from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING
 from unittest.mock import Mock
 
 import pytest
-from sqlalchemy import select, text
+from sqlalchemy import event, select, text
 from sqlalchemy.exc import OperationalError
 
 from boosty_downloader.domain.library_marks import PlaybackPosition, PostMarks
@@ -274,6 +275,130 @@ def test_post_save_refreshes_complete_projection_and_preserves_marks(
         )
     assert marks_file.read_bytes() == before
     assert not library.warnings
+
+
+def test_download_reuses_one_connection_with_a_commit_after_each_save(
+    library: LibraryFixture,
+) -> None:
+    engine = index_module._engine(library.index.path, writable=True)
+    opened, committed, closed = Mock(), Mock(), Mock()
+    event.listen(engine, 'connect', opened)
+    event.listen(engine, 'commit', committed)
+    event.listen(engine, 'close', closed)
+    try:
+        with library.store.write_session():
+            library.store.save_author(AuthorInfo('writer', NOW, title='New blog'))
+            assert _author(library.index)['title'] == 'New blog'
+            for title in ('First', 'Second'):
+                library.record.post.title = title
+                library.store.save_post(library.folder, library.record)
+                assert _rows(library.index)[0]['title'] == title
+            library.store.save_locked_post(_locked(library.record))
+            assert _rows(library.index)[0]['access'] == 'locked'
+            opened.assert_called_once()
+            closed.assert_not_called()
+            assert committed.call_count == 4
+        closed.assert_called_once()
+    finally:
+        event.remove(engine, 'connect', opened)
+        event.remove(engine, 'commit', committed)
+        event.remove(engine, 'close', closed)
+    assert not library.warnings
+
+
+def test_download_stops_indexing_if_another_library_takes_over_the_cache(
+    library: LibraryFixture, tmp_path: Path
+) -> None:
+    other_root = tmp_path / 'other'
+    initialize_library(other_root)
+    other = LibraryIndex(other_root, index_path=library.index.path)
+    with library.store.write_session():
+        library.store.save_post(library.folder, library.record)
+        other.ensure()
+        for title in ('First', 'Second'):
+            library.record.post.title = title
+            library.store.save_post(library.folder, library.record)
+    assert _rows(other) == []
+    assert _saved_record(library).post.title == 'Second'
+    assert len(library.warnings) == 1
+    assert 'IndexNotPreparedError' in library.warnings[0]
+
+
+def test_download_releases_the_connection_after_an_index_failure_and_cancellation(
+    library: LibraryFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    engine = index_module._engine(library.index.path, writable=True)
+    closed = Mock()
+    event.listen(engine, 'close', closed)
+    monkeypatch.setattr(
+        index_module, 'write_posts', Mock(side_effect=RuntimeError('unavailable'))
+    )
+
+    def cancel_after_save() -> None:
+        with library.store.write_session():
+            library.record.post.title = 'Available in JSON'
+            library.store.save_post(library.folder, library.record)
+            raise asyncio.CancelledError
+
+    try:
+        with pytest.raises(asyncio.CancelledError):
+            cancel_after_save()
+        closed.assert_called_once()
+    finally:
+        event.remove(engine, 'close', closed)
+    assert _saved_record(library).post.title == 'Available in JSON'
+    assert _rows(library.index)[0]['title'] == 'Original post'
+    assert len(library.warnings) == 1
+
+
+def test_failed_download_commit_releases_the_writer_before_the_run_ends(
+    library: LibraryFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    engine = index_module._engine(library.index.path, writable=True)
+    with library.store.write_session():
+        failure = dbapi2.OperationalError('database is locked')
+        monkeypatch.setattr(engine.dialect, 'do_commit', Mock(side_effect=failure))
+        library.store.save_author(AuthorInfo('writer', NOW, title='Saved'))
+        assert len(library.warnings) == 1
+        with closing(dbapi2.connect(library.index.path, timeout=0.1)) as peer:
+            peer.execute('BEGIN IMMEDIATE').close()
+            peer.rollback()
+    assert _saved_author(library).title == 'Saved'
+    assert _author(library.index)['title'] == 'Original blog'
+
+
+def test_download_stops_if_the_open_index_changes_owner(
+    library: LibraryFixture,
+) -> None:
+    with library.store.write_session():
+        library.store.save_author(AuthorInfo('writer', NOW, title='First'))
+        with closing(dbapi2.connect(library.index.path)) as peer:
+            peer.execute('PRAGMA application_id=101').close()
+            peer.commit()
+        library.store.save_author(AuthorInfo('writer', NOW, title='Second'))
+    assert len(library.warnings) == 1
+    assert 'UnsafeIndexPathError' in library.warnings[0]
+    assert _saved_author(library).title == 'Second'
+    with closing(dbapi2.connect(library.index.path)) as peer:
+        assert peer.execute('SELECT title FROM authors').fetchall() == [('First',)]
+
+
+def test_download_rechecks_the_active_index_for_new_hard_links(
+    library: LibraryFixture,
+) -> None:
+    alias = library.root / 'alias.db'
+    with library.store.write_session():
+        library.store.save_post(library.folder, library.record)
+        alias.hardlink_to(library.index.path)
+        try:
+            library.record.post.title = 'Updated'
+            library.store.save_post(library.folder, library.record)
+        finally:
+            alias.unlink()
+    assert _saved_record(library).post.title == 'Updated'
+    assert _rows(library.index)[0]['title'] == 'Original post'
+    assert len(library.warnings) == 1
+    assert 'UnsafeIndexPathError' in library.warnings[0]
 
 
 def test_canonical_save_failure_is_not_an_index_warning(library: LibraryFixture):

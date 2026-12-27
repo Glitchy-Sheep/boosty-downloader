@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from contextlib import ExitStack, contextmanager, suppress
 from typing import TYPE_CHECKING, TypeVar
 
 from sqlalchemy.exc import SQLAlchemyError
@@ -19,10 +20,13 @@ from boosty_downloader.infrastructure.library.index_sources import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Generator
     from pathlib import Path
 
-    from boosty_downloader.infrastructure.library.index import LibraryIndex
+    from boosty_downloader.infrastructure.library.index import (
+        IndexWriteBatch,
+        LibraryIndex,
+    )
     from boosty_downloader.infrastructure.library.index_projection import (
         AuthorProjection,
         PostProjection,
@@ -35,6 +39,7 @@ if TYPE_CHECKING:
     from boosty_downloader.infrastructure.library.post_store import JsonPostStore
 
 _Result = TypeVar('_Result')
+_INDEX_ERRORS = (OSError, ValueError, RuntimeError, SQLAlchemyError)
 
 
 class LibraryIndexWriter:
@@ -54,6 +59,24 @@ class LibraryIndexWriter:
         self._warn = warn
         self._prepared = False
         self._enabled = True
+        self._session = ExitStack()
+        self._batch: IndexWriteBatch | None = None
+
+    @contextmanager
+    def write_session(self) -> Generator[None]:
+        """Avoid a last-connection WAL checkpoint after each file in a download."""
+        if self._batch is not None:
+            message = 'A download writer already has an active session.'
+            raise RuntimeError(message)
+        self.prepare()
+        try:
+            self._batch = self._attempt(
+                lambda: self._session.enter_context(self._index.write_batch())
+            )
+            yield
+        finally:
+            self._batch = None
+            self._attempt(self._session.close)
 
     def prepare(self) -> None:
         """Check or rebuild the index at most once for this run."""
@@ -75,7 +98,8 @@ class LibraryIndexWriter:
         self.prepare()
         self._attempt(
             lambda: self._index.upsert_post(
-                lambda: self._post_projection(folder, author, post_id)
+                lambda: self._post_projection(folder, author, post_id),
+                batch=self._batch,
             )
         )
 
@@ -84,7 +108,7 @@ class LibraryIndexWriter:
         self.prepare()
         self._attempt(
             lambda: self._index.upsert_author_metadata(
-                project_author(self._author_source(author))
+                project_author(self._author_source(author)), batch=self._batch
             )
         )
 
@@ -101,6 +125,7 @@ class LibraryIndexWriter:
                 post_id,
                 lambda: self._access_projections(author, post_id),
                 previous_locked_fingerprint=previous,
+                batch=self._batch,
             )
         )
 
@@ -144,8 +169,11 @@ class LibraryIndexWriter:
             return None
         try:
             return operation()
-        except (OSError, ValueError, RuntimeError, SQLAlchemyError) as error:
+        except _INDEX_ERRORS as error:
             self._enabled = False
+            # A failed COMMIT can leave SQLite holding the writer lock.
+            with suppress(*_INDEX_ERRORS):
+                self._session.close()
             self._warn(
                 f'Library index update failed at {self._index.configured_path} '
                 f'({type(error).__name__}). Downloads will continue without index '
