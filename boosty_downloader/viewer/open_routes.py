@@ -5,11 +5,13 @@ from __future__ import annotations
 import asyncio
 import os
 from dataclasses import dataclass
+from pathlib import Path
 from typing import TYPE_CHECKING, Final
 
 from aiohttp import web
 from pydantic import TypeAdapter
 
+from boosty_downloader.domain.library_paths import library_path_names
 from boosty_downloader.domain.stored_post import MediaStatus
 from boosty_downloader.viewer import api_models as api
 from boosty_downloader.viewer.file_types import file_type
@@ -32,7 +34,6 @@ from boosty_downloader.viewer.urls import post_media_path
 
 if TYPE_CHECKING:
     from collections.abc import Callable
-    from pathlib import Path
 
     from boosty_downloader.application.ports import LibraryReader
     from boosty_downloader.domain.library_media import MediaIdentity
@@ -75,7 +76,7 @@ def _author_name(request: web.Request) -> str:
 
 def _run_opener(action: Callable[[Path], None], path: Path) -> web.Response:
     try:
-        action(path)
+        action(Path(library_path_names(path).standard))
     except OpenError as error:
         return error_response(409, _ERROR_OPEN_FAILED, str(error))
     return web.Response(status=204)
@@ -130,7 +131,7 @@ class OpenRoutes:
                 reveal=can_reveal,
                 folders=can_open and self.opener.folders,
                 system=self.opener.system,
-                root=str(self.root.resolve()),
+                root=library_path_names(self.root.resolve()).standard,
                 sep=os.sep,
             )
         )
