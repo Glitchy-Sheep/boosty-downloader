@@ -64,7 +64,8 @@
 ✅ C:\Users\alice\Downloads\boosty\author\Огромный стрим о жизни канала, ответы на вопросы подписчиков, планы на будущее и розыгрыш призов среди всех зрителей эфи\files\Огромный стрим о жизни канала, ответы на вопросы подписчиков, планы на будущее и розыгрыш призов среди всех зри.pdf
 ```
 
-What boosty-downloader relies on: 
-- every generated name is capped at `MAX_NAME_BYTES = 240` bytes (`path_sanitizer.py`)
-- characters <= UTF-16 units <= UTF-8 bytes for any text, so 240 bytes fits every system above with headroom
-- The full-path limit stays on the user: on default Windows keep the destination short (`C:\Boosty`) or enable `LongPathsEnabled`.
+## How Boosty Downloader handles long paths
+
+Generated names are capped at `MAX_NAME_BYTES = 240` UTF-8 bytes. For any text, the number of characters is at most the number of UTF-16 units, which is at most the number of UTF-8 bytes.
+
+On local Windows drives, the CLI resolves the destination and uses [extended paths](https://learn.microsoft.com/en-us/windows/win32/fileio/maximum-file-path-limitation) for library operations. A long post folder and video title can coexist without changing `LongPathsEnabled`. The library keeps relative media names and a single index for both spellings of the drive path. Other applications, including external media tools, may still require a shorter destination.

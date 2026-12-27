@@ -8,6 +8,7 @@ from rich.markup import escape
 from sqlalchemy.exc import SQLAlchemyError, StatementError
 
 from boosty_downloader.cli.views.text import plural
+from boosty_downloader.domain.library_paths import library_path_names
 from boosty_downloader.infrastructure.library._index_engine import (
     UnsupportedSQLiteError,
 )
@@ -28,7 +29,7 @@ def render_reindex_result(*, authors: int, posts: int, path: Path) -> str:
     """Show the complete rebuild counts and the selected index filename."""
     return (
         f'Rebuilt library index: {plural(authors, "author")}, {plural(posts, "post")}. '
-        f'Index: [bold]{escape(str(path))}[/bold]'
+        f'Index: [bold]{escape(library_path_names(path).standard)}[/bold]'
     )
 
 
@@ -69,7 +70,8 @@ def library_failure_reason(error: Exception) -> str:
 
 def render_reindex_failure(*, path: Path, reason: str | Exception) -> str:
     """Keep record errors literal and suggest moving the cache only when relevant."""
-    prefix = f'Cannot rebuild library index at {escape(str(path))}: '
+    location = escape(library_path_names(path).standard)
+    prefix = f'Cannot rebuild library index at {location}: '
     detail = library_failure_reason(reason) if isinstance(reason, Exception) else reason
     if isinstance(
         reason,

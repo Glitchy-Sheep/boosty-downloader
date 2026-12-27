@@ -10,6 +10,7 @@ from __future__ import annotations
 from contextlib import AsyncExitStack, asynccontextmanager
 from dataclasses import dataclass
 from http import HTTPStatus
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 import aiohttp
@@ -20,6 +21,7 @@ from boosty_downloader.cli.console_progress_reporter import (
     ConsoleProgressReporter,
     use_reporter,
 )
+from boosty_downloader.domain.library_paths import library_path_names
 from boosty_downloader.infrastructure.boosty_api.core.client import BoostyAPIClient
 from boosty_downloader.infrastructure.boosty_api.utils.auth_parsers import (
     parse_auth_header,
@@ -45,7 +47,6 @@ from boosty_downloader.infrastructure.yaml_configuration.config import (
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator
-    from pathlib import Path
 
     from aiohttp_retry import RetryOptionsBase
 
@@ -116,7 +117,8 @@ def resolve_library_root(
     try:
         if target is None:
             target = read_download_settings(config_path).target_directory
-        return target.resolve()
+        # A short root may hold media whose complete path exceeds MAX_PATH.
+        return Path(library_path_names(target.resolve()).extended)
     except (OSError, RuntimeError) as error:
         source = target if target is not None else config_path
         message = f'Cannot determine library folder from {source}: {error}'

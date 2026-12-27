@@ -206,7 +206,10 @@ def test_reindex_restores_index_and_preserves_all_canonical_files(
 
     assert result.exit_code == 0, result.output
     assert '2 authors, 3 posts' in _plain(result.output)
-    assert ''.join(str(index.path).split()) in ''.join(_plain(result.output).split())
+    directory = cache or library.root / '.boosty-downloader'
+    expected = str(directory.resolve() / 'index.db')
+    assert ''.join(expected.split()) in ''.join(_plain(result.output).split())
+    assert '\\\\?\\' not in _plain(result.output)
     assert index.status() is IndexStatus.current
     assert set(_titles(index)) == {
         f'alpha/{POST_ID}',

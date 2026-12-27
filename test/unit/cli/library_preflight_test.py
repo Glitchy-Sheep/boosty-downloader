@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
@@ -10,6 +11,7 @@ from typer.testing import CliRunner
 
 from boosty_downloader.cli import composition_root
 from boosty_downloader.cli.commands import download as download_command
+from boosty_downloader.domain.library_paths import library_path_names
 from boosty_downloader.infrastructure.library.library_format import (
     LibraryCompatibilityError,
     check_library_compatibility,
@@ -17,8 +19,6 @@ from boosty_downloader.infrastructure.library.library_format import (
 from boosty_downloader.main import typer_app
 
 if TYPE_CHECKING:
-    from pathlib import Path
-
     from boosty_downloader.infrastructure.loggers.base import RichLogger
 
 
@@ -84,7 +84,8 @@ def test_explicit_destination_preflight_does_not_need_config_contents(
     result = runner.invoke(typer_app, ['download', 'author', '-o', './chosen'])
 
     assert result.exit_code == 0, result.output
-    assert observed == [(tmp_path / 'chosen').resolve()]
+    chosen = library_path_names((tmp_path / 'chosen').resolve())
+    assert observed == [Path(chosen.extended)]
     assert not (tmp_path / 'chosen').exists()
 
 
@@ -119,7 +120,8 @@ def test_download_keeps_the_root_that_passed_preflight(
     result = runner.invoke(typer_app, ['download', 'author'])
 
     assert isinstance(result.exception, _ReachedUpdateCheckError), result.output
-    assert inspected == [(tmp_path / 'first').resolve()]
+    first = library_path_names((tmp_path / 'first').resolve())
+    assert inspected == [Path(first.extended)]
     assert not (tmp_path / 'second').exists()
 
 

@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import asyncio
 import json
+import sys
 from dataclasses import dataclass
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import TYPE_CHECKING, Literal, TypeAlias, cast
 
 import aiohttp
@@ -22,14 +24,19 @@ from support.synthetic_post import (
     FILE_ID,
     FILE_NAME,
     POST_ID,
+    VIDEO_ID,
     file_chunk,
+    ok_video_chunk,
     synthetic_post,
     text_chunk,
 )
 from typer.testing import CliRunner
 
 from boosty_downloader.cli.commands import download as download_command
+from boosty_downloader.domain.library_paths import library_path_names
+from boosty_downloader.domain.stored_post import MediaStatus
 from boosty_downloader.infrastructure.boosty_api.core import client as api_client
+from boosty_downloader.infrastructure.library.index import IndexStatus, LibraryIndex
 from boosty_downloader.infrastructure.library.library_format import initialize_library
 from boosty_downloader.infrastructure.library.library_lock import content_writer
 from boosty_downloader.infrastructure.library.post_store import JsonPostStore
@@ -140,11 +147,13 @@ def test_content_writer_conflict_stops_before_network_or_changes(
 
 def _forbid_old_content_reads(monkeypatch: pytest.MonkeyPatch, folder: Path) -> None:
     original = cast('Callable[..., IO[Any]]', Path.open)
+    folder = Path(library_path_names(folder).standard)
     database = folder.parent / 'post_cache.db'
 
     def checked_open(path: Path, *args: object, **kwargs: object) -> IO[Any]:
-        assert path != database, 'Older database was opened'
-        assert not path.is_relative_to(folder), 'Older post content was opened'
+        standard = Path(library_path_names(path).standard)
+        assert standard != database, 'Older database was opened'
+        assert not standard.is_relative_to(folder), 'Older post content was opened'
         return original(path, *args, **kwargs)
 
     monkeypatch.setattr(Path, 'open', checked_open)
@@ -288,6 +297,39 @@ async def test_first_download_marks_library_and_repeated_run_keeps_marker(
     assert saved is not None
     assert (root / saved.folder / 'post.html').is_file()
     assert (root / saved.folder / 'files' / FILE_NAME).read_bytes() == FILE_BYTES
+
+
+@pytest.mark.skipif(sys.platform != 'win32', reason='Win32 full path limit')
+async def test_long_video_survives_repeat_download_with_both_drive_spellings(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    _write_config(tmp_path)
+    payload = synthetic_post()
+    video = ok_video_chunk()
+    video['title'] = 'Запись 🎬 ' + 'x' * 180
+    payload['data'] = [video]
+    served: list[str] = []
+    with TemporaryDirectory(dir='\\\\?\\' + str(tmp_path)) as extended:
+        root = Path(extended) / 'Медиатека #1'
+        plain = Path(str(root).removeprefix('\\\\?\\'))
+        async with TestServer(_build_app(served, payload=payload)) as server:
+            _local_network(monkeypatch, server, root)
+            for destination in (plain, root, plain):
+                args = ['download', AUTHOR, '-d', '1', '-o', str(destination)]
+                result = await asyncio.to_thread(runner.invoke, typer_app, args)
+                assert result.exit_code == 0, result.exception or result.output
+                assert len(served) == 1
+                assert LibraryIndex(plain).status() is IndexStatus.current
+        saved = JsonPostStore(root).find_post(AUTHOR, POST_ID)
+        assert saved is not None
+        assert saved.record is not None
+        media = saved.record.media[f'boosty_video:{VIDEO_ID}']
+        assert media.status is MediaStatus.downloaded
+        assert media.path is not None
+        path = root / saved.folder / media.path
+        assert len(str(path).removeprefix('\\\\?\\')) > 260
+        assert path.read_bytes() == b'mp4 bytes'
 
 
 @pytest.mark.parametrize('existing_empty', [False, True])

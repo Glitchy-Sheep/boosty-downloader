@@ -9,6 +9,7 @@ from datetime import datetime, timezone
 from typing import TYPE_CHECKING
 
 import typer
+from rich.markup import escape
 
 from boosty_downloader.application.download_context import DownloadContext
 from boosty_downloader.application.filtering import (
@@ -50,6 +51,7 @@ from boosty_downloader.cli.views.blog_overview import render_blog_overview
 from boosty_downloader.cli.views.download_plan import render_download_plan
 from boosty_downloader.cli.views.run_statistics import render_run_statistics
 from boosty_downloader.domain.content_types import DownloadContentTypeFilter
+from boosty_downloader.domain.library_paths import library_path_names
 from boosty_downloader.infrastructure.boosty_api.utils.post_url import (
     InvalidPostUrlError,
     parse_post_url,
@@ -83,8 +85,9 @@ def _show_start_summary(
     content_type_filter: list[DownloadContentTypeFilter],
 ) -> None:
     """Display a summary before starting the download."""
+    destination = library_path_names(destination_directory).standard
     pr.info(
-        f'[italic]Destination directory[/italic]: [bold green]{destination_directory}[/bold green]'
+        f'[italic]Destination directory[/italic]: [bold green]{escape(destination)}[/bold green]'
     )
     pr.info(
         '----------------------------------------------------------------------------------\n'
