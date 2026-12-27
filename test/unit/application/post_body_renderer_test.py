@@ -200,6 +200,52 @@ def test_link_callback_matches_the_saved_page_and_is_optional() -> None:
     assert '../saved/post.html' not in original
 
 
+@pytest.mark.parametrize('caption', ['', ' \xa0', '\u200b'])
+def test_unlabelled_destination_is_visible_once_in_the_page_and_viewer(
+    caption: str,
+) -> None:
+    first = 'https://example.com/start?item=1&mode=a#anchor'
+    other = 'https://example.com/start?item=2'
+    nested = ListItem([_linked_block(caption, first), _linked_block('Named', other)])
+    record = replace(
+        _record(),
+        blocks=[
+            _linked_block(caption, other),
+            ListBlock([ListItem([], [nested])]),
+            _linked_block(caption, first),
+        ],
+        media={},
+    )
+    original = deepcopy(record)
+    body = StoredPostBodyRenderer().render(record, media_url=lambda path: path)
+    assert body in render_html(build_post_page(record), page_title=record.post.title)
+    assert body.count('href="https://example.com/start?item=1&amp;mode=a#anchor"') == 1
+    assert body.count(f'href="{other}"') == 1
+    assert body.count('>https://example.com/start<') == 1
+    assert body.count('item=1') == 1
+    assert body.count('>Named<') == 1
+    assert record == original
+
+
+def test_blank_links_use_the_original_address_for_the_label_and_a_safe_target() -> None:
+    record = replace(
+        _record(),
+        blocks=[
+            _linked_block('', _PARAGRAPH_LINK),
+            _linked_block('', 'javascript:alert(1)'),
+        ],
+        media={},
+    )
+    body = StoredPostBodyRenderer().render(
+        record,
+        media_url=lambda path: path,
+        link_url=lambda url: '/local' if url == _PARAGRAPH_LINK else url,
+    )
+    assert body.count('<a ') == 1
+    assert 'href="/local"' in body
+    assert _PARAGRAPH_LINK in body
+
+
 def test_unsafe_callback_result_keeps_authored_text_without_an_anchor() -> None:
     record = replace(
         _record(), blocks=[_linked_block('Linked words', _PARAGRAPH_LINK)], media={}
