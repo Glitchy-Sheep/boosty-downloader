@@ -8,22 +8,25 @@ from typing import TYPE_CHECKING
 
 from rich.markup import escape
 
+from boosty_downloader.domain.library_paths import library_path_names
+
 if TYPE_CHECKING:
     from pathlib import Path
 
     from boosty_downloader.viewer.server import ServerAddresses
 
 
-def _command_path(root: Path) -> str:
+def _command_path(root: str) -> str:
     if os.name == 'nt':
-        return "'" + str(root).replace("'", "''") + "'"
-    return quote(str(root))
+        return "'" + root.replace("'", "''") + "'"
+    return quote(root)
 
 
 def empty_library_message(root: Path) -> str:
     """Explain how to create a library, with a shell-quoted destination."""
-    command = f'boosty-downloader download AUTHOR -o {_command_path(root)}'
-    return f'No library yet in {root}. Download posts first:\n{command}'
+    path = library_path_names(root).standard
+    command = f'boosty-downloader download AUTHOR -o {_command_path(path)}'
+    return f'No library yet in {path}. Download posts first:\n{command}'
 
 
 def render_viewer_started(addresses: ServerAddresses) -> str:
