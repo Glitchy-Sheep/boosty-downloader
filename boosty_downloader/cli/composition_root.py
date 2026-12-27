@@ -7,7 +7,7 @@ class. Use cases see the same objects only through the application ports.
 
 from __future__ import annotations
 
-from contextlib import AsyncExitStack, asynccontextmanager
+from contextlib import AsyncExitStack, asynccontextmanager, contextmanager
 from dataclasses import dataclass
 from http import HTTPStatus
 from pathlib import Path
@@ -46,7 +46,7 @@ from boosty_downloader.infrastructure.yaml_configuration.config import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncGenerator
+    from collections.abc import AsyncGenerator, Generator
 
     from aiohttp_retry import RetryOptionsBase
 
@@ -227,18 +227,20 @@ async def open_app(
                 request_delay_seconds=request_delay_seconds,
             ),
             media_http=RetryClient(media_session, retry_options=retry_options),
-            post_store=_prepare_post_store(
-                settings, reporter, update_index=update_index
+            post_store=stack.enter_context(
+                _open_post_store(settings, reporter, update_index=update_index)
             ),
             reporter=reporter,
         )
 
 
-def _prepare_post_store(
+@contextmanager
+def _open_post_store(
     settings: AppSettings, reporter: ConsoleProgressReporter, *, update_index: bool
-) -> PostStore:
+) -> Generator[PostStore]:
     if not update_index:
-        return JsonPostStore(settings.library_root)
+        yield JsonPostStore(settings.library_root)
+        return
 
     def warn(message: str) -> None:
         reporter.warn(escape(message))
@@ -248,5 +250,5 @@ def _prepare_post_store(
         index=LibraryIndex(settings.library_root, index_path=settings.index_path),
         warn=warn,
     )
-    store.prepare()
-    return store
+    with store.write_session():
+        yield store

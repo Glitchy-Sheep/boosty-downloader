@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import json
+from datetime import datetime, timezone
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import pytest
 from rich.markup import escape
@@ -15,6 +17,8 @@ from boosty_downloader.cli.composition_root import (
     resolve_index_path,
 )
 from boosty_downloader.cli.console_progress_reporter import ConsoleProgressReporter
+from boosty_downloader.domain.stored_post import AuthorInfo
+from boosty_downloader.infrastructure.library import index as index_module
 from boosty_downloader.infrastructure.library.index import IndexStatus, LibraryIndex
 from boosty_downloader.infrastructure.library.indexed_post_store import (
     IndexedJsonPostStore,
@@ -22,6 +26,9 @@ from boosty_downloader.infrastructure.library.indexed_post_store import (
 from boosty_downloader.infrastructure.library.library_format import initialize_library
 from boosty_downloader.infrastructure.library.post_store import JsonPostStore
 from boosty_downloader.infrastructure.loggers.base import RichLogger
+
+if TYPE_CHECKING:
+    from sqlalchemy import Connection
 
 
 @pytest.mark.parametrize(
@@ -126,6 +133,39 @@ async def test_writable_app_prepares_the_selected_index_before_returning(
         if external_cache:
             assert not (root / '.boosty-downloader' / 'index.db').exists()
             assert not (expected_path.parent / 'writer').exists()
+
+
+async def test_writable_app_shares_the_index_writer_until_exit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = tmp_path / 'library'
+    initialize_library(root)
+    index = LibraryIndex(root)
+    index.ensure()
+    engine = index_module._engine(index.path, writable=True)
+    connections: list[Connection] = []
+    connect = engine.connect
+
+    def open_writer() -> Connection:
+        connection = connect()
+        connections.append(connection)
+        return connection
+
+    monkeypatch.setattr(engine, 'connect', open_writer)
+    async with open_app(
+        _settings(root, index_path=None),
+        request_delay_seconds=0,
+        logger=RichLogger('index-reuse-test'),
+        update_index=True,
+    ) as app:
+        for title in ('First', 'Second'):
+            app.post_store.save_author(
+                AuthorInfo('writer', datetime.now(timezone.utc), title=title)
+            )
+            assert len(connections) == 1
+            assert not connections[0].closed
+            assert not connections[0].in_transaction()
+    assert connections[0].closed
 
 
 async def test_index_warning_keeps_brackets_in_paths_literal(

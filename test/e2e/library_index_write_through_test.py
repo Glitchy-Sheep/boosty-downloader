@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import pytest
 from aiohttp.test_utils import TestServer
@@ -40,12 +40,10 @@ from boosty_downloader.infrastructure.library.post_store import JsonPostStore
 from boosty_downloader.main import typer_app
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
     from pathlib import Path
 
     from e2e.library_compatibility_flow_test import CommandMode
 
-    from boosty_downloader.infrastructure.library.index_projection import PostProjection
     from boosty_downloader.infrastructure.loggers.base import RichLogger
 
 runner = CliRunner()
@@ -155,14 +153,7 @@ async def test_index_failure_after_preparation_does_not_fail_later_json_saves(
     monkeypatch.chdir(tmp_path)
     root = tmp_path / 'library'
     _write_config(tmp_path)
-    attempts = 0
-
-    def fail(_self: LibraryIndex, _read: Callable[[], PostProjection]) -> None:
-        nonlocal attempts
-        attempts += 1
-        message = 'Index became unavailable'
-        raise SQLAlchemyError(message)
-
+    fail = Mock(side_effect=SQLAlchemyError('Index became unavailable'))
     monkeypatch.setattr(LibraryIndex, 'upsert_post', fail)
     remote = _RemoteAuthor(post=_download_payload())
     async with TestServer(remote.app()) as server:
@@ -170,7 +161,7 @@ async def test_index_failure_after_preparation_does_not_fail_later_json_saves(
         output = await _invoke(_command(root))
 
     assert output.count(WARNING) == 1
-    assert attempts == 1
+    fail.assert_called_once()
     _assert_saved(root)
 
 
