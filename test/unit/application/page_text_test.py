@@ -9,6 +9,7 @@ import pytest
 from support.synthetic_post import block_end, synthetic_post, text_chunk
 
 from boosty_downloader.application._page_text import (
+    PageLinks,
     build_text_blocks,
     build_textual_list,
 )
@@ -42,6 +43,27 @@ from boosty_downloader.infrastructure.html_generator.models import (
 
 TextFragment = PostDataChunkText.TextFragment
 TextStyle = TextFragment.TextStyle
+
+
+def test_blank_link_fallback_stays_in_the_heading_and_keeps_plain_spaces() -> None:
+    href = 'https://example.com'
+    blocks = [
+        TextBlock([TextFragment('A ', header_level=2)]),
+        TextBlock([TextFragment('', link_url=href, header_level=2)]),
+        TextBlock([TextFragment(' ', link_url=href, header_level=2)]),
+        TextBlock([TextFragment('B', header_level=2)]),
+    ]
+    assert build_text_blocks(blocks, links=PageLinks(unlabelled={href})) == [
+        HtmlGenHeading(
+            2,
+            [
+                HtmlTextFragment('A ', header_level=2),
+                HtmlTextFragment(href, link_url=href, header_level=2),
+                HtmlTextFragment(' ', header_level=2),
+                HtmlTextFragment('B', header_level=2),
+            ],
+        )
+    ]
 
 
 def test_adjacent_text_blocks_preserve_split_words_and_author_whitespace():
@@ -278,7 +300,7 @@ def test_output_fragments_and_styles_are_independent_of_input_and_other_calls():
     ]
     content = [TextBlock(fragments)]
     original = deepcopy(content)
-    first = build_text_blocks(content, link_url=lambda _url: '/local/post')
+    first = build_text_blocks(content, links=PageLinks(lambda _url: '/local/post'))
     second = build_text_blocks(content)
     expected_second = deepcopy(second)
     first_fragment = first[0].fragments[0]

@@ -257,6 +257,7 @@ def test_existing_unchanged_post_preserves_files_and_original_snapshot(
     ('page_exists', 'page_template', 'needs_update'),
     [
         (True, PAGE_TEMPLATE_VERSION, False),
+        (True, 7, True),
         (False, PAGE_TEMPLATE_VERSION, True),
         (True, None, True),
         (True, PAGE_TEMPLATE_VERSION + 1, True),

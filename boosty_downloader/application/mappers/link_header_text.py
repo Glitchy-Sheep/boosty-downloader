@@ -146,7 +146,8 @@ def _extract_content_field(chunk: _TextDTO) -> tuple[str, str, list[list[int]]]:
             return chunk.content, '', []
 
 
-def _parse_content_field(chunk: _TextDTO) -> list[PostDataChunkText.TextFragment]:
+def to_domain_text_chunk(chunk: _TextDTO) -> list[PostDataChunkText.TextFragment]:
+    """Keep authored styles, line breaks and link destinations, even without text."""
     text, style_info, styles_array = _extract_content_field(chunk)
 
     if getattr(chunk, 'modificator', '') == PARAGRAPH_END_MODIFIER:
@@ -155,22 +156,13 @@ def _parse_content_field(chunk: _TextDTO) -> list[PostDataChunkText.TextFragment
     header_level = _parse_header(style_info)
     style_bitmap = _create_style_bitmap(len(text), styles_array)
     fragments = _create_text_fragments(text, style_bitmap, header_level)
-    return [piece for fragment in fragments for piece in _split_line_breaks(fragment)]
-
-
-def to_domain_text_chunk(
-    api_textual_dto: _TextDTO,
-) -> list[PostDataChunkText.TextFragment]:
-    """
-    Convert API textual data chunks to domain text fragments.
-
-    It uses the PostDataText, PostDataHeader, or PostDataLink DTOs
-    to extract the content and convert it to a list of domain text fragments.
-    """
-    text_fragments = _parse_content_field(api_textual_dto)
-
-    if isinstance(api_textual_dto, BoostyPostDataLinkDTO) and api_textual_dto.url:
-        for fragment in text_fragments:
-            fragment.link_url = api_textual_dto.url
-
-    return text_fragments
+    pieces = [piece for fragment in fragments for piece in _split_line_breaks(fragment)]
+    if isinstance(chunk, BoostyPostDataLinkDTO) and chunk.url.strip():
+        # A line break cannot hold the link target in the stored post.
+        if not pieces:
+            pieces.append(PostDataChunkText.TextFragment('', header_level=header_level))
+        elif all(part.text in ('\n', '\r', '\r\n') for part in pieces):
+            pieces.insert(0, replace(pieces[0], text=''))
+        for piece in pieces:
+            piece.link_url = chunk.url
+    return pieces

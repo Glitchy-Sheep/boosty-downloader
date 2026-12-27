@@ -16,6 +16,8 @@ from boosty_downloader.domain.post_folder import parse_post_folder_id
 from boosty_downloader.domain.stored_post import ListBlock, TextBlock
 
 if TYPE_CHECKING:
+    from collections.abc import Iterable, Iterator
+
     from boosty_downloader.application.ports import LinkResolver
     from boosty_downloader.domain.stored_post import Block, ListItem, StoredPost
 
@@ -85,34 +87,40 @@ def parse_post_link(href: str) -> PostLink | None:
 
 def has_post_links(record: StoredPost) -> bool:
     """Identify pages whose authored links may change as the library grows."""
-    return any(_block_has_post_links(block) for block in record.blocks)
+    return any(parse_post_link(href) is not None for href, _ in _links(record.blocks))
 
 
-def _block_has_post_links(block: Block) -> bool:
-    match block:
-        case TextBlock():
-            return _text_has_post_links(block)
-        case ListBlock():
-            return any(_item_has_post_links(item) for item in block.items)
-        case _:
-            return False
+def has_visible_caption(text: str) -> bool:
+    """Whitespace and formatting controls alone leave no visible link text."""
+    return any(not char.isspace() and category(char) != 'Cf' for char in text)
 
 
-def _text_has_post_links(block: TextBlock) -> bool:
-    for fragment in block.fragments:
-        match fragment:
-            case PostDataChunkText.TextFragment(link_url=str(href)):
-                if parse_post_link(href) is not None:
-                    return True
-            case _:
-                continue
-    return False
+def unlabelled_links(record: StoredPost) -> set[str]:
+    """Find destinations with no visible caption anywhere in the post."""
+    blank: set[str] = set()
+    labelled: set[str] = set()
+    for href, text in _links(record.blocks):
+        if has_visible_caption(text):
+            labelled.add(href)
+        else:
+            blank.add(href)
+    return blank - labelled
 
 
-def _item_has_post_links(item: ListItem) -> bool:
-    return any(_block_has_post_links(block) for block in item.data) or any(
-        _item_has_post_links(nested) for nested in item.nested_items
-    )
+def _links(blocks: Iterable[Block]) -> Iterator[tuple[str, str]]:
+    for block in blocks:
+        if isinstance(block, TextBlock):
+            for part in block.fragments:
+                if isinstance(part, PostDataChunkText.TextFragment) and part.link_url:
+                    yield part.link_url, part.text
+        elif isinstance(block, ListBlock):
+            yield from _list_links(block.items)
+
+
+def _list_links(items: Iterable[ListItem]) -> Iterator[tuple[str, str]]:
+    for item in items:
+        yield from _links(item.data)
+        yield from _list_links(item.nested_items)
 
 
 def _is_library_folder(folder: str) -> bool:

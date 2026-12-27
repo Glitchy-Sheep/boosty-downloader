@@ -224,7 +224,7 @@ async def test_posts_without_selected_media_still_save_complete_body_and_page(
     assert media.mock_calls == []
 
 
-@pytest.mark.parametrize('label', ['lesson', '2026', '[]'])
+@pytest.mark.parametrize('label', ['lesson', '2026', '[]', ''])
 async def test_sync_restores_missing_list_link_without_downloading_the_file_again(
     tmp_path: Path, media: Mock, label: str
 ) -> None:
@@ -250,7 +250,7 @@ async def test_sync_restores_missing_list_link_without_downloading_the_file_agai
     assert (fragment.text, fragment.link_url) == (label, url)
     page = (refreshed.destination / 'post.html').read_text(encoding='utf-8')
     assert f'href="{url}"' in page
-    assert label in page
+    assert f'>{label or url}</a>' in page
     media.download_file.assert_awaited_once()
 
 

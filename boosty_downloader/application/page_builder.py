@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING
 from urllib.parse import quote
 
 from boosty_downloader.application._page_text import (
+    PageLinks,
     build_text_blocks,
     build_textual_list,
 )
@@ -15,6 +16,7 @@ from boosty_downloader.application.mappers.html_converter import (
     convert_file_to_html,
     convert_video_to_html,
 )
+from boosty_downloader.application.post_links import unlabelled_links
 from boosty_downloader.domain.stored_post import (
     ListBlock,
     MediaBlock,
@@ -67,7 +69,8 @@ def build_post_page(
 
     """
     resolve_media_url = media_url if media_url is not None else _relative_media_url
-    chunks = _build_body(record, resolve_media_url, link_url)
+    links = PageLinks(link_url, unlabelled_links(record))
+    chunks = _build_body(record, resolve_media_url, links)
     removed = _build_removed_media(record, resolve_media_url)
     if removed:
         chunks.append(HtmlGenRemovedMedia(media=removed))
@@ -79,7 +82,7 @@ def _relative_media_url(path: str) -> str:
 
 
 def _build_body(
-    record: StoredPost, media_url: MediaUrl, link_url: LinkUrl | None
+    record: StoredPost, media_url: MediaUrl, links: PageLinks
 ) -> list[HtmlGenChunk]:
     chunks: list[HtmlGenChunk] = []
     text: list[TextContent] = []
@@ -88,10 +91,10 @@ def _build_body(
             case TextBlock() | ParagraphBreak():
                 text.append(block)
             case ListBlock() | MediaBlock():
-                chunks.extend(build_text_blocks(text, link_url=link_url))
+                chunks.extend(build_text_blocks(text, links=links))
                 text.clear()
-                chunks.append(_build_non_text(record, block, media_url, link_url))
-    chunks.extend(build_text_blocks(text, link_url=link_url))
+                chunks.append(_build_non_text(record, block, media_url, links))
+    chunks.extend(build_text_blocks(text, links=links))
     return chunks
 
 
@@ -99,11 +102,11 @@ def _build_non_text(
     record: StoredPost,
     block: ListBlock | MediaBlock,
     media_url: MediaUrl,
-    link_url: LinkUrl | None,
+    links: PageLinks,
 ) -> HtmlGenChunk:
     match block:
         case ListBlock():
-            return build_textual_list(block, link_url=link_url)
+            return build_textual_list(block, links=links)
         case MediaBlock():
             entry = _get_media(record, block.media_id)
             return _build_current_media(

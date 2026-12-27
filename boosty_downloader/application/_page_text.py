@@ -9,6 +9,7 @@ from boosty_downloader.application.mappers.html_converter import (
     convert_list_style,
     convert_text_fragment,
 )
+from boosty_downloader.application.post_links import has_visible_caption
 from boosty_downloader.domain.post_data_chunks import PostDataChunkText
 from boosty_downloader.domain.stored_post import LineBreak, ParagraphBreak, TextBlock
 from boosty_downloader.infrastructure.html_generator.models import (
@@ -27,6 +28,33 @@ if TYPE_CHECKING:
 
     from boosty_downloader.application.ports import LinkUrl
     from boosty_downloader.domain.stored_post import ListBlock, ListItem, TextContent
+
+
+@dataclass
+class PageLinks:
+    """Resolve links and supply at most one missing caption per exact destination."""
+
+    resolve: LinkUrl | None = None
+    unlabelled: set[str] = field(default_factory=set[str])
+
+    def present(
+        self, fragment: PostDataChunkText.TextFragment
+    ) -> HtmlTextFragment | None:
+        href = fragment.link_url
+        text = fragment.text
+        if href is not None and href in self.unlabelled:
+            self.unlabelled.remove(href)
+            # Keep launch parameters and tracking codes out of the visible caption.
+            text = href.partition('?')[0].partition('#')[0] or href
+        if not text:
+            return None
+        presentation = convert_text_fragment(fragment)
+        presentation.text = text
+        if href is not None and not has_visible_caption(text):
+            presentation.link_url = None
+        elif href is not None and self.resolve is not None:
+            presentation.link_url = self.resolve(href)
+        return presentation
 
 
 @dataclass
@@ -53,43 +81,34 @@ class _TextFlow:
 
 
 def build_text_blocks(
-    content: Iterable[TextContent], *, link_url: LinkUrl | None = None
+    content: Iterable[TextContent], *, links: PageLinks | None = None
 ) -> list[HtmlTextBlock]:
     """Join adjacent text blocks; only explicit boundaries retain empty paragraphs."""
     flow = _TextFlow()
+    links = links or PageLinks()
     for block in content:
         match block:
             case ParagraphBreak():
                 flow.flush()
             case TextBlock():
-                _append_text_block(flow, block, link_url)
+                _append_text_block(flow, block, links)
     if flow.fragments:
         flow.flush()
     return flow.blocks
 
 
-def _append_text_block(
-    flow: _TextFlow, block: TextBlock, link_url: LinkUrl | None
-) -> None:
+def _append_text_block(flow: _TextFlow, block: TextBlock, links: PageLinks) -> None:
     level = _leading_level(block, flow.heading_level)
     for fragment in block.fragments:
         match fragment:
             case LineBreak():
                 flow.append(HtmlLineBreak(), level)
             case PostDataChunkText.TextFragment():
-                if not fragment.text:
+                presentation = links.present(fragment)
+                if presentation is None:
                     continue
                 level = fragment.header_level
-                flow.append(_build_text_fragment(fragment, link_url), level)
-
-
-def _build_text_fragment(
-    fragment: PostDataChunkText.TextFragment, link_url: LinkUrl | None
-) -> HtmlTextFragment:
-    presentation = convert_text_fragment(fragment)
-    if link_url is not None and presentation.link_url is not None:
-        presentation.link_url = link_url(presentation.link_url)
-    return presentation
+                flow.append(presentation, level)
 
 
 def _leading_level(block: TextBlock, fallback: int) -> int:
@@ -101,19 +120,17 @@ def _leading_level(block: TextBlock, fallback: int) -> int:
 
 
 def build_textual_list(
-    block: ListBlock, *, link_url: LinkUrl | None = None
+    block: ListBlock, *, links: PageLinks | None = None
 ) -> HtmlGenList:
     """Keep stored paragraphs and nested items inside their ordered or unordered list."""
     return HtmlGenList(
-        items=[_build_list_item(item, link_url) for item in block.items],
+        items=[_build_list_item(item, links) for item in block.items],
         style=convert_list_style(block.style),
     )
 
 
-def _build_list_item(item: ListItem, link_url: LinkUrl | None) -> HtmlListItem:
+def _build_list_item(item: ListItem, links: PageLinks | None) -> HtmlListItem:
     return HtmlListItem(
-        data=[*build_text_blocks(item.data, link_url=link_url)],
-        nested_items=[
-            _build_list_item(nested, link_url) for nested in item.nested_items
-        ],
+        data=[*build_text_blocks(item.data, links=links)],
+        nested_items=[_build_list_item(nested, links) for nested in item.nested_items],
     )

@@ -354,6 +354,49 @@ def test_rich_text_links_and_headers_keep_explicit_breaks_and_blank_blocks():
     ]
 
 
+@pytest.mark.parametrize('explicit', [False, True])
+@pytest.mark.parametrize('content', ['', json.dumps(['', 'unstyled', []])])
+def test_link_preserves_destination_without_inventing_an_authored_caption(
+    content: str, *, explicit: bool
+) -> None:
+    link = {
+        'type': 'link',
+        'url': EXTERNAL_URL,
+        'explicit': explicit,
+        'content': content,
+    }
+    live = _map_chunks([link, {**link, 'url': ''}])
+    assert live.blocks == [
+        TextBlock([TextFragment('', link_url=EXTERNAL_URL)]),
+        TextBlock([]),
+    ]
+
+
+def test_link_containing_only_a_line_break_keeps_the_break_and_destination() -> None:
+    live = _map_chunks(
+        [{'type': 'link', 'url': EXTERNAL_URL, 'explicit': False, 'content': '\r\n'}]
+    )
+    assert live.blocks == [
+        TextBlock([TextFragment('', link_url=EXTERNAL_URL), LineBreak()])
+    ]
+
+
+@pytest.mark.parametrize('caption', ['', '\n'])
+def test_link_without_caption_keeps_heading_level_and_break_style(caption: str) -> None:
+    link = {
+        'type': 'link',
+        'url': EXTERNAL_URL,
+        'explicit': False,
+        'content': json.dumps([caption, 'header-two', [[0, 0, len(caption)]]]),
+    }
+    fragment = TextFragment(
+        '', link_url=EXTERNAL_URL, header_level=2, style=TextStyle(bold=bool(caption))
+    )
+    assert _map_chunks([link]).blocks == [
+        TextBlock([fragment, LineBreak()] if caption else [fragment])
+    ]
+
+
 @pytest.mark.parametrize('nested', [False, True])
 def test_list_keeps_link_between_text_fragments(*, nested: bool):
     url = 'https://example.com/lesson?part=1&lang=en'
