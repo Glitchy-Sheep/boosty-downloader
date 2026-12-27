@@ -27,6 +27,7 @@ from boosty_downloader.infrastructure.boosty_api.utils.auth_parsers import (
     parse_auth_header,
     parse_session_cookie,
 )
+from boosty_downloader.infrastructure.http_connector import DownloadConnector
 from boosty_downloader.infrastructure.library.index import INDEX_FILENAME, LibraryIndex
 from boosty_downloader.infrastructure.library.indexed_post_store import (
     IndexedJsonPostStore,
@@ -194,6 +195,7 @@ async def open_app(
             aiohttp.ClientSession(
                 headers=parse_auth_header(settings.auth_header),
                 cookie_jar=parse_session_cookie(settings.cookie),
+                connector=DownloadConnector(),
                 timeout=_NETWORK_TIMEOUT,
                 trust_env=True,
                 trace_configs=[
@@ -207,6 +209,7 @@ async def open_app(
             # must not travel to CDN and third-party video hosts.
             aiohttp.ClientSession(
                 cookie_jar=aiohttp.DummyCookieJar(),
+                connector=DownloadConnector(),
                 timeout=_NETWORK_TIMEOUT,
                 trust_env=True,
                 trace_configs=[

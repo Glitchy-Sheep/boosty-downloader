@@ -12,13 +12,21 @@ from dataclasses import dataclass
 from pathlib import PurePosixPath
 from typing import TYPE_CHECKING, Final
 
-from aiohttp import ClientConnectionError, ClientPayloadError
+from aiohttp import (
+    ClientConnectionError,
+    ClientConnectorCertificateError,
+    ClientPayloadError,
+)
 from yarl import URL
 
 from boosty_downloader.domain.download_failure import DownloadFailure
 from boosty_downloader.domain.media_size import (
     expected_transfer_size,
     matches_media_size,
+)
+from boosty_downloader.infrastructure.http_connector import (
+    CertificateVerificationError,
+    verification_failure_message,
 )
 from boosty_downloader.infrastructure.media_publication import publish_completed_file
 from boosty_downloader.infrastructure.media_workspace import (
@@ -381,6 +389,13 @@ def download_errors(url: str) -> Generator[None, None, None]:
         raise DownloadCancelledError(resource_url=url) from error
     except (TimeoutError, AsyncioTimeoutError) as error:
         raise DownloadTimeoutError(resource_url=url) from error
+    except (CertificateVerificationError, ClientConnectorCertificateError) as error:
+        raise DownloadError(
+            verification_failure_message(error.host),
+            file=None,
+            resource_url=url,
+            failure=DownloadFailure.blocked,
+        ) from error
     except (
         ConnectionResetError,
         BrokenPipeError,

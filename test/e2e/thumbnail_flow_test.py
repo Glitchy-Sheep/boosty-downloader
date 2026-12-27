@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
+from unittest.mock import AsyncMock
 
 import pytest
 from aiohttp.test_utils import TestServer
@@ -35,10 +36,13 @@ from support.synthetic_post import (
 )
 from typer.testing import CliRunner
 
+from boosty_downloader.application import thumbnail_sync
 from boosty_downloader.application.blog_overview import MediaCounts
 from boosty_downloader.domain.content_types import DownloadContentTypeFilter
+from boosty_downloader.domain.download_failure import DownloadFailure
 from boosty_downloader.domain.media_thumbnails import media_thumbnail_path
 from boosty_downloader.domain.stored_post import MediaStatus
+from boosty_downloader.infrastructure.file_downloader import DownloadError
 from boosty_downloader.infrastructure.library._index_models import IndexMedia, IndexPost
 from boosty_downloader.infrastructure.library.author_records import read_locked_posts
 from boosty_downloader.infrastructure.library.index import LibraryIndex
@@ -243,6 +247,33 @@ async def test_successful_thumbnail_survives_primary_peer_failure_and_retry(
     assert _thumbnail(tmp_path).read_bytes() == THUMBNAIL_PNG
     assert stats.posts_failed == 0
     assert stats.media == MediaCounts(images=1, files=1, audio=1, boosty_videos=1)
+
+
+async def test_blocked_thumbnail_waits_for_next_sync_during_peer_retries(
+    tmp_path: Path, requests: _Requests, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    reject = AsyncMock(
+        side_effect=DownloadError(
+            'TLS certificate verification failed',
+            file=None,
+            resource_url='https://cdn.example/thumbnail',
+            failure=DownloadFailure.blocked,
+        )
+    )
+    async with TestServer(requests.app(fail_first_file=True)) as server:
+        with monkeypatch.context() as first:
+            first.setattr(thumbnail_sync, 'download_post_thumbnail', reject)
+            stats = await _run_download(
+                tmp_path, server.make_url('/'), _QuietReporter()
+            )
+        assert stats.posts_failed == 0
+        assert requests.primary.count(f'/file/{FILE_ID}') == 2
+        reject.assert_awaited_once()
+        requests.clear()
+        await _run_download(tmp_path, server.make_url('/'), _QuietReporter())
+    assert requests.primary == []
+    assert len(requests.thumbnails) == 1
+    assert _thumbnail(tmp_path).read_bytes() == THUMBNAIL_PNG
 
 
 async def test_removed_image_without_thumbnail_keeps_original_fallback_without_request(

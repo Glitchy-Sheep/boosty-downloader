@@ -4,7 +4,7 @@ from enum import Enum, auto
 
 
 class DownloadFailure(Enum):
-    """Distinguish a temporary interruption from a local problem or a gone source."""
+    """Distinguish transient failures, transfers deferred to the next sync and gone sources."""
 
     transient = auto()
     blocked = auto()

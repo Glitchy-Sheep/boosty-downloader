@@ -81,6 +81,8 @@ Transport errors such as connection loss, HTTP 5xx and 429 use five attempts wit
 
 If the disk is full, the path is too long or the destination does not allow writes, the downloader stops retrying that file for the current run. Other pieces can finish or retry independently. A later sync tries the failed file again.
 
+If TLS certificate verification fails for an API or media request, the downloader reports the host and stops retrying that request. Check the system clock and trusted CA certificates before running the download again. The file remains marked as failed until a later sync succeeds. Other files can still retry temporary connection errors. External videos handled by yt-dlp use its own network settings.
+
 A selected external video reported as unavailable is checked once during that run. Other temporarily failing media can still retry, and a later run checks the unavailable video again. A post whose only remaining problem is unavailable media does not count toward the failure streak. Other unsuccessful posts count toward the five-consecutive-failures stop; `--skip-all-failures` disables that stop.
 
 For external HLS recordings, yt-dlp uses its native fragment downloader for each selected track. A missing segment gets one retry. A persistent gap or an empty segment fails the transfer. FFmpeg can still merge downloaded tracks. The downloader reports a recording as unavailable for this run if a track contains another playlist or if FFmpeg reports success without verifiable fragment downloads. Live streams have no fixed list of segments and are outside this check.

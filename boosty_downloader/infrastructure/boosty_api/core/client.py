@@ -25,6 +25,7 @@ from boosty_downloader.infrastructure.boosty_api.models.post.posts_request impor
 from boosty_downloader.infrastructure.boosty_api.utils.filter_none_params import (
     filter_none_params,
 )
+from boosty_downloader.infrastructure.http_connector import CertificateVerificationError
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator, Mapping
@@ -190,6 +191,8 @@ class BoostyAPIClient:
             response = await self._throttled_get(f'blog/{author_name}')
             async with response:
                 return await _read_blog_info(response, author_name)
+        except CertificateVerificationError as error:
+            raise BoostyAPITransportError(str(error)) from error
         except (ClientError, asyncio.TimeoutError) as error:
             message = 'Cannot read blog metadata from Boosty'
             raise BoostyAPITransportError(message) from error

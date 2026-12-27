@@ -37,7 +37,7 @@ class PostRunProgress:
 
     counted_media_ids: set[str] = field(default_factory=set[str])
     deferred_media_ids: set[str] = field(default_factory=set[str])
-    deferred_preview_ids: set[str] = field(default_factory=set[str])
+    deferred_auxiliary_ids: set[str] = field(default_factory=set[str])
     deleted_media_count: int = 0
 
 
@@ -120,17 +120,13 @@ class PostDownloadState:
         self._progress.counted_media_ids.add(media_id)
         return first_completion
 
-    def pending_previews(self) -> tuple[str, ...]:
-        """Return the previews still eligible for this post's retry run."""
-        return tuple(
-            media_id
-            for media_id in self._prepared.preview_download_ids
-            if media_id not in self._progress.deferred_preview_ids
-        )
+    def is_auxiliary_deferred(self, media_id: str) -> bool:
+        """Check whether this image thumbnail or video preview must wait for another sync."""
+        return media_id in self._progress.deferred_auxiliary_ids
 
-    def defer_preview(self, media_id: str) -> None:
-        """Skip a blocked preview without affecting its video."""
-        self._progress.deferred_preview_ids.add(media_id)
+    def defer_auxiliary_image(self, media_id: str) -> None:
+        """Skip a blocked thumbnail or preview independently of its original."""
+        self._progress.deferred_auxiliary_ids.add(media_id)
 
     def preview_path_reservations(self, media_id: str) -> frozenset[str]:
         """Protect every primary path and other previews during an image transfer."""

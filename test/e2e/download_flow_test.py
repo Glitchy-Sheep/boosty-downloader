@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import errno
 import json
+import ssl
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
@@ -17,7 +18,7 @@ from typing import TYPE_CHECKING, cast
 from unittest.mock import Mock
 
 import pytest
-from aiohttp import ClientSession, web
+from aiohttp import ClientConnectorCertificateError, ClientSession, TCPConnector, web
 from aiohttp.test_utils import TestServer
 from aiohttp_retry import ExponentialRetry, RetryClient
 from aiolimiter import AsyncLimiter
@@ -82,6 +83,9 @@ if TYPE_CHECKING:
     from os import stat_result
     from typing import Any
 
+    from aiohttp import ClientRequest, ClientTimeout
+    from aiohttp.connector import Connection
+    from aiohttp.tracing import Trace
     from yarl import URL
 
     from boosty_downloader.application.run_statistics import RunStatistics
@@ -898,6 +902,49 @@ async def test_blocked_video_write_waits_for_next_sync_while_a_peer_retries(
     assert served == ['/medium.mp4']
     assert retry.posts_downloaded == 1
     assert retry.media == MediaCounts(boosty_videos=1)
+    _assert_post_tree(tmp_path)
+
+
+async def test_rejected_video_certificate_waits_while_a_peer_retries(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    attempts = 0
+    connect = TCPConnector.connect
+
+    async def reject_video(
+        connector: TCPConnector,
+        req: ClientRequest,
+        traces: list[Trace],
+        timeout: ClientTimeout,
+    ) -> Connection:
+        nonlocal attempts
+        if req.url.path == '/medium.mp4':
+            attempts += 1
+            cause = ssl.SSLCertVerificationError(1, 'untrusted')
+            raise ClientConnectorCertificateError(req.connection_key, cause)
+        return await connect(connector, req, traces=traces, timeout=timeout)
+
+    served: list[str] = []
+    reporter = _QuietReporter()
+    async with TestServer(_build_app(served, fail_first_file=True)) as server:
+        with monkeypatch.context() as first:
+            first.setattr(TCPConnector, 'connect', reject_video)
+            stats = await _run_download(tmp_path, server.make_url('/'), reporter)
+        assert attempts == 1
+        assert served.count(f'/file/{FILE_ID}') == 2
+        assert stats.posts_failed == 1
+        assert any('certificate verification' in error for error in reporter.errors)
+        post = JsonPostStore(tmp_path).find_post(AUTHOR, POST_ID)
+        assert post is not None
+        assert post.record is not None
+        assert (
+            post.record.media[f'boosty_video:{VIDEO_ID}'].status is MediaStatus.failed
+        )
+        served.clear()
+        retry = await _run_download(tmp_path, server.make_url('/'), _QuietReporter())
+
+    assert served == ['/medium.mp4']
+    assert retry.posts_downloaded == 1
     _assert_post_tree(tmp_path)
 
 

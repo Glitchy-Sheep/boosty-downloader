@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING
 from boosty_downloader.application.exceptions.application_errors import (
     ApplicationCancelledError,
 )
+from boosty_downloader.domain.download_failure import DownloadFailure
 from boosty_downloader.domain.post_data_chunks import PostDataChunkImage
 from boosty_downloader.domain.stored_post import MediaStatus
 from boosty_downloader.infrastructure.file_downloader import (
@@ -49,6 +50,7 @@ async def ensure_image_thumbnail(
         not isinstance(chunk, PostDataChunkImage)
         or entry.status is not MediaStatus.downloaded
         or entry.removed_at is not None
+        or state.is_auxiliary_deferred(media_id)
     ):
         return
     path = await _image_thumbnail(context, state, media_id, chunk.url)
@@ -79,6 +81,11 @@ async def _image_thumbnail(
     except (CancelledError, DownloadCancelledError) as error:
         raise ApplicationCancelledError(post.id) from error
     except (DownloadError, OSError, ValueError) as error:
+        if (
+            isinstance(error, DownloadError)
+            and error.failure is DownloadFailure.blocked
+        ):
+            state.defer_auxiliary_image(media_id)
         _warn_once(context, error)
         return None
 

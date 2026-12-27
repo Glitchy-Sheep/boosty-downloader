@@ -25,9 +25,9 @@ async def ensure_post_previews(
     context: DownloadContext, state: PostDownloadState, prepared: PreparedPost
 ) -> None:
     """Fetch planned previews and persist each successful path before continuing."""
-    for media_id in state.pending_previews():
+    for media_id in prepared.preview_download_ids:
         url = prepared.live.media[media_id].preview_url
-        if not url:
+        if not url or state.is_auxiliary_deferred(media_id):
             continue
         path = await _download_preview(context, state, media_id, url)
         if path is not None:
@@ -54,6 +54,6 @@ async def _download_preview(
             isinstance(error, DownloadError)
             and error.failure is DownloadFailure.blocked
         ):
-            state.defer_preview(media_id)
+            state.defer_auxiliary_image(media_id)
         context.progress_reporter.warn(f'Could not download video preview: {error}')
         return None

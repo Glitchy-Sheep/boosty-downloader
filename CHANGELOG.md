@@ -38,6 +38,7 @@
 - Downloads on local Windows drives can save and reuse videos whose full paths exceed 260 characters without changing system settings.
 - Downloads reuse one SQLite connection to reduce disk work while keeping each saved file visible to the viewer.
 - Downloads report a full disk or unwritable destination without repeating the same transfer. A later sync can retry these files.
+- The downloader reports the host when TLS certificate verification fails and defers the affected file until the next sync.
 - `download --dry-run` shares preparation with real downloads: it reports new records, existing posts to update, unchanged posts, tag exclusions and the exact selected media work. Known bytes use current API sizes; videos with unknown sizes remain explicit
 - Dry-run creates or changes no local files, including config samples, caches, failure logs and debug logs. A missing config is an error; `--debug` prints preview diagnostics on the console and keeps any existing log file unchanged
 
