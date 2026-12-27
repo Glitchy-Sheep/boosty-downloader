@@ -1,0 +1,101 @@
+name: Changelog
+
+on:
+  pull_request:
+    branches:
+      - main
+      - feat/v5
+      - feat/v5-review
+      - feat/v5-durable-downloads
+      - feat/v5-offline-library
+      - feat/v5-viewer-api
+      - feat/v5-post-reader
+    types: [opened, synchronize, reopened, edited, labeled, unlabeled]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: changelog-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  changelog:
+    name: 📝 Changelog
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          # A stacked PR's base is a parent of the previous PR's merge commit.
+          fetch-depth: 3
+
+      # Enforce that every PR adds new entries to the "## Unreleased" section
+      # in CHANGELOG.md. Simply touching the file is not enough - the check
+      # verifies that the Unreleased section gained new lines compared to the
+      # base branch. Removing the heading or deleting entries won't pass.
+      #
+      # For non-user-facing PRs (CI fixes, refactoring, docs) this can be skipped:
+      #   - Put [skip changelog] anywhere in the PR title, OR
+      #   - Add the "ci/skip-changelog" label to the PR
+      - name: Check CHANGELOG.md updated
+        shell: bash
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          PR_LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
+        run: |
+          if echo "$PR_TITLE" | grep -qi "\[skip changelog\]"; then
+            echo "⏭️ Skipping changelog check (title marker)"
+            exit 0
+          fi
+
+          if echo "$PR_LABELS" | grep -qi "ci/skip-changelog"; then
+            echo "⏭️ Skipping changelog check (label)"
+            exit 0
+          fi
+
+          # 1. Verify that ## Unreleased heading still exists
+          if ! grep -q "^## Unreleased" CHANGELOG.md; then
+            echo "::error::Unreleased section is missing from CHANGELOG.md"
+            echo ""
+            echo "❌ '## Unreleased' heading was removed or renamed."
+            echo "Every PR must keep this heading intact and add entries under it."
+            echo "Use [skip changelog] in PR title or ci/skip-changelog label to skip."
+            exit 1
+          fi
+
+          # 2. Extract the Unreleased section content from base and HEAD
+          BASE_SECTION=$(git show "$BASE_SHA:CHANGELOG.md" \
+            | sed -n '/^## Unreleased$/,/^## [0-9]/{/^##/d;p;}')
+          HEAD_SECTION=$(sed -n '/^## Unreleased$/,/^## [0-9]/{/^##/d;p;}' CHANGELOG.md)
+
+          # 3. Find lines added to the Unreleased section
+          ADDED=$(diff <(echo "$BASE_SECTION") <(echo "$HEAD_SECTION") \
+            | grep "^> " | sed 's/^> //' | grep -v "^$" || true)
+
+          if [ -z "$ADDED" ]; then
+            echo "::error::No new entries in the Unreleased section of CHANGELOG.md"
+            echo ""
+            echo "❌ No new entries added to '## Unreleased' section."
+            echo ""
+            echo "Add a line describing your changes, for example:"
+            echo "  - Fix the frobnicator timeout when server is slow"
+            echo ""
+            echo "Use [skip changelog] in PR title or ci/skip-changelog label to skip."
+            exit 1
+          fi
+
+          echo "✅ CHANGELOG updated - new entries in Unreleased:"
+          echo ""
+          echo "$ADDED" | while IFS= read -r line; do
+            echo "    $line"
+          done
+
+          # Show new entries in the GitHub Actions job summary
+          {
+            echo "### Changelog"
+            echo ""
+            echo "$ADDED"
+          } >> "$GITHUB_STEP_SUMMARY"

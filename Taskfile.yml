@@ -72,6 +72,11 @@ tasks:
       - task: check:types
       - task: check:imports
 
+  check:sqlite:
+    desc: Verify the SQLite driver used by the library index
+    cmds:
+      - uv run python scripts/check_sqlite.py
+
   check:lint:
     desc: Lint only, no fixes (ruff)
     cmds:
@@ -181,6 +186,7 @@ tasks:
       unit tests (plus integration tests when ./.env exists),
       and the package build. The changelog gate is PR-only and is left out.
     cmds:
+      - task: check:sqlite
       - task: check
       - task: test
         vars: { CLI_ARGS: -v }
