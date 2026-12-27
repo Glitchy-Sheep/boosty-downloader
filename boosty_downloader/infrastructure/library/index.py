@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING, Final
 from sqlalchemy import MetaData, insert, inspect, select, text
 from sqlalchemy.exc import DatabaseError
 
+from boosty_downloader.domain.library_paths import library_path_names
 from boosty_downloader.infrastructure.library._index_engine import (
     INDEX_SIDECAR_SUFFIXES,
     check_index_support,
@@ -152,15 +153,18 @@ class LibraryIndex:
 
     @property
     def configured_path(self) -> Path:
-        """Configured database name without filesystem inspection."""
-        return self._index_path or self._root / '.boosty-downloader' / INDEX_FILENAME
+        """Display the configured database name without filesystem inspection."""
+        path = self._index_path or self._root / '.boosty-downloader' / INDEX_FILENAME
+        return Path(library_path_names(path).standard)
 
     @property
     def path(self) -> Path:
-        """Resolved database location without following the database itself."""
+        """Filesystem path for the database and sidecars without following the file."""
         if self._index_path is not None:
-            return self._index_path.parent.resolve() / self._index_path.name
-        return self._root.resolve() / '.boosty-downloader' / INDEX_FILENAME
+            directory = self._index_path.parent.resolve()
+        else:
+            directory = self._root.resolve() / '.boosty-downloader'
+        return Path(library_path_names(directory).extended) / INDEX_FILENAME
 
     def status(self) -> IndexStatus:
         """Check schema, source root and integrity without repairing the database."""
@@ -371,7 +375,7 @@ def _identity_status(connection: Connection, root: Path) -> IndexStatus:
     if (
         row is None
         or row.schema_version != INDEX_SCHEMA_VERSION
-        or row.library_root != str(root)
+        or row.library_root not in library_path_names(root)
     ):
         return IndexStatus.incompatible
     return IndexStatus.current
@@ -398,7 +402,7 @@ def _build_index(location: _IndexLocation) -> IndexBuildCounts:
             {
                 'id': _META_ROW_ID,
                 'schema_version': INDEX_SCHEMA_VERSION,
-                'library_root': str(location.root),
+                'library_root': library_path_names(location.root).standard,
             },
         )
     return IndexBuildCounts(authors, posts)

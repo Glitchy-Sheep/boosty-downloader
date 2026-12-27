@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING, Final
 from sqlalchemy.exc import DBAPIError
 
 from boosty_downloader.infrastructure.library._index_header import read_header
-from boosty_downloader.infrastructure.library.sqlite_driver import dbapi2
+from boosty_downloader.infrastructure.library.sqlite_driver import database_uri, dbapi2
 from boosty_downloader.infrastructure.media_publication import publish_completed_file
 
 if TYPE_CHECKING:
@@ -91,7 +91,7 @@ def check_physical_index(path: Path) -> stat_result:
 def _require_legacy_schema(path: Path) -> None:
     # A leftover WAL cannot prove ownership of an unmarked database. Failure
     # to identify the physical schema never authorizes corruption recovery.
-    uri = f'{path.as_uri()}?mode=ro&immutable=1'
+    uri = f'{database_uri(path)}?mode=ro&immutable=1'
     try:
         with closing(dbapi2.connect(uri, uri=True)) as database:
             if not _is_legacy_index(database):

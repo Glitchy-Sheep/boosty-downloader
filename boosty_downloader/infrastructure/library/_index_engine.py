@@ -18,7 +18,7 @@ from boosty_downloader.infrastructure.library._index_ownership import (
     require_index_owner,
 )
 from boosty_downloader.infrastructure.library._media_paths import is_link
-from boosty_downloader.infrastructure.library.sqlite_driver import dbapi2
+from boosty_downloader.infrastructure.library.sqlite_driver import database_uri, dbapi2
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -152,7 +152,7 @@ def _validate_file(path: Path) -> stat_result | None:
 def make_index_engine(path: Path, *, writable: bool) -> Engine:
     """Use one short-lived connection per operation and explicit transactions."""
     mode = 'rw' if writable else 'ro'
-    uri = f'{path.as_uri()}?mode={mode}'
+    uri = f'{database_uri(path)}?mode={mode}'
 
     def open_index() -> dbapi2.Connection:
         identity = check_physical_index(path)

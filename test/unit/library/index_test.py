@@ -10,6 +10,8 @@ from dataclasses import dataclass, replace
 from datetime import datetime, timedelta, timezone
 from importlib.metadata import version
 from multiprocessing import get_context
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import TYPE_CHECKING
 from unittest.mock import Mock
 
@@ -71,7 +73,6 @@ from boosty_downloader.infrastructure.library.sqlite_driver import dbapi2
 
 if TYPE_CHECKING:
     from os import stat_result
-    from pathlib import Path
 
     from sqlalchemy import RowMapping
 
@@ -373,6 +374,52 @@ def test_schema_mismatch_rebuilds_unknown_prior_tables(library: LibraryFixture) 
             )
             == 0
         )
+
+
+@pytest.mark.skipif(sys.platform != 'win32', reason='Windows path aliases')
+@pytest.mark.parametrize('extended_first', [False, True])
+def test_drive_aliases_share_index_and_accept_existing_root_metadata(
+    library: LibraryFixture, *, extended_first: bool
+) -> None:
+    root = library.root.resolve()
+    extended = Path('\\\\?\\' + str(root))
+    plain_index = LibraryIndex(root)
+    extended_index = LibraryIndex(extended)
+    assert extended_index.configured_path == plain_index.configured_path
+    first, second = (
+        (extended_index, plain_index)
+        if extended_first
+        else (plain_index, extended_index)
+    )
+    assert first.ensure() is IndexStatus.missing
+    with first.connect() as db:
+        assert db.scalar(text('SELECT library_root FROM meta')) == str(root)
+    assert not second.synchronize().rebuilt
+    assert _post_rows(first) == _post_rows(second)
+
+    with closing(dbapi2.connect(plain_index.path)) as writer, writer:
+        writer.execute('UPDATE meta SET library_root=?', (str(extended),))
+    assert plain_index.ensure() is IndexStatus.current
+    assert len(_post_rows(extended_index)) == 1
+    assert plain_index.path.samefile(extended_index.path)
+
+
+@pytest.mark.skipif(sys.platform != 'win32', reason='Win32 full path limit')
+def test_long_custom_cache_directory_keeps_one_writable_index(
+    library: LibraryFixture, tmp_path: Path
+) -> None:
+    with TemporaryDirectory(dir='\\\\?\\' + str(tmp_path)) as folder:
+        cache = Path(folder) / ('a' * 110) / ('b' * 110) / 'index.db'
+        plain = Path(str(cache).removeprefix('\\\\?\\'))
+        assert len(str(plain)) > 260
+        index = LibraryIndex(library.root, index_path=plain)
+        assert index.ensure() is IndexStatus.missing
+        assert index.path == cache
+        assert cache.is_file()
+        extended_index = LibraryIndex(library.root, index_path=cache)
+        assert extended_index.configured_path == plain
+        assert not extended_index.synchronize().rebuilt
+        assert len(_post_rows(index)) == 1
 
 
 def test_another_library_root_rebuilds_the_same_cache(
