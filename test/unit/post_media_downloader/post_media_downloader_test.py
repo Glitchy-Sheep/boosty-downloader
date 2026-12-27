@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, cast
 
 import pytest
 
+from boosty_downloader.domain.download_failure import DownloadFailure
 from boosty_downloader.domain.post_data_chunks import (
     PostDataChunkAudio,
     PostDataChunkBoostyVideo,
@@ -366,7 +367,7 @@ async def test_every_ext_video_error_becomes_a_media_error(
 
     assert caught.value.__cause__ is error
     assert caught.value.resource_url == 'https://youtube/watch'
-    assert caught.value.retryable is True
+    assert caught.value.failure is DownloadFailure.transient
 
 
 async def test_a_gone_video_is_a_media_error_that_says_not_to_retry(
@@ -383,7 +384,7 @@ async def test_a_gone_video_is_a_media_error_that_says_not_to_retry(
             reserve=_reserve(tmp_path),
         )
 
-    assert caught.value.retryable is False
+    assert caught.value.failure is DownloadFailure.unavailable
     assert (
         caught.value.message == 'External video unavailable: This video is unavailable'
     )

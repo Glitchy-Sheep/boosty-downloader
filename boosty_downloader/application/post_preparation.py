@@ -100,7 +100,7 @@ class PostPreparer:
         filters: Collection[DownloadContentTypeFilter],
         now: datetime,
         *,
-        checked_unavailable_ids: AbstractSet[str] = frozenset(),
+        deferred_media_ids: AbstractSet[str] = frozenset(),
     ) -> PreparedPost:
         """Read current state; reject locked posts and propagate storage errors."""
         if not post_dto.has_access:
@@ -108,7 +108,7 @@ class PostPreparer:
             raise ValueError(message)
         live = map_post_dto_to_live(post_dto, self.author, self.preferred_video_quality)
         located = self._locate_post(live)
-        disk = _observe_files(self.library_root, located, live)
+        disk = _observe_files(self.library_root, located, live, deferred_media_ids)
         result = reconcile(
             located.record,
             live,
@@ -116,7 +116,7 @@ class PostPreparer:
             filters,
             now,
             restore_missing=self.restore_missing,
-            checked_unavailable_ids=checked_unavailable_ids,
+            deferred_media_ids=deferred_media_ids,
         )
         return _prepared_post(self.library_root, live, located, disk, result)
 
@@ -148,18 +148,21 @@ def _prepared_post(
 
 
 def _observe_files(
-    library_root: Path, located: LocatedPost, live: LivePost
+    library_root: Path,
+    located: LocatedPost,
+    live: LivePost,
+    deferred_media_ids: AbstractSet[str],
 ) -> DiskSnapshot:
     disk = read_media_snapshot(library_root, located.folder)
     queries = get_media_alias_queries(_recovery_hints(located.record, live), disk)
     queries.add('post.html')
     if located.record is not None:
-        queries.update(
-            path
-            for entry in located.record.media.values()
-            for path in (entry.path, entry.preview_path)
-            if path is not None
-        )
+        for media_id, entry in located.record.media.items():
+            # A failed path can exceed the OS limit even for a metadata lookup.
+            if entry.path is not None and media_id not in deferred_media_ids:
+                queries.add(entry.path)
+            if entry.preview_path is not None:
+                queries.add(entry.preview_path)
     return confirm_media_aliases(library_root, located.folder, disk, queries)
 
 

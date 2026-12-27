@@ -79,6 +79,8 @@ Preview startup also stays read-only: it does not create a library, search index
 
 Transport errors such as connection loss, HTTP 5xx and 429 use five attempts with increasing delays. `PostDownloadRetrier` separately allows up to five post attempts and one API refresh for expired signed media links. Every retry uses the record and local files to retain completed individual pieces, including peers of the same media kind.
 
+If the disk is full, the path is too long or the destination does not allow writes, the downloader stops retrying that file for the current run. Other pieces can finish or retry independently. A later sync tries the failed file again.
+
 A selected external video reported as unavailable is checked once during that run. Other temporarily failing media can still retry, and a later run checks the unavailable video again. A post whose only remaining problem is unavailable media does not count toward the failure streak. Other unsuccessful posts count toward the five-consecutive-failures stop; `--skip-all-failures` disables that stop.
 
 For external HLS recordings, yt-dlp uses its native fragment downloader for each selected track. A missing segment gets one retry. A persistent gap or an empty segment fails the transfer. FFmpeg can still merge downloaded tracks. The downloader reports a recording as unavailable for this run if a track contains another playlist or if FFmpeg reports success without verifiable fragment downloads. Live streams have no fixed list of segments and are outside this check.

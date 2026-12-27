@@ -374,7 +374,7 @@ def test_unfinished_file_keeps_inventory_without_download(
     assert prepared.is_new
 
 
-def test_retry_passes_checked_unavailable_ids_without_recording_new_outcomes(
+def test_retry_passes_deferred_media_ids_without_recording_new_outcomes(
     preparer: PostPreparer, post: PostDTO
 ) -> None:
     saved = _seed(preparer, post)
@@ -383,9 +383,7 @@ def test_retry_passes_checked_unavailable_ids_without_recording_new_outcomes(
     preparer.store.save_post(saved.folder, saved.record)
     checked = {FILE_MEDIA_ID}
 
-    prepared = preparer.prepare(
-        post, ALL_FILTERS, LATER, checked_unavailable_ids=checked
-    )
+    prepared = preparer.prepare(post, ALL_FILTERS, LATER, deferred_media_ids=checked)
 
     assert prepared.reconciliation.download_ids == [IMAGE_MEDIA_ID, VIDEO_MEDIA_ID]
     assert checked == {FILE_MEDIA_ID}

@@ -31,6 +31,7 @@ from boosty_downloader.application.thumbnail_sync import (
     ensure_image_thumbnail,
     ensure_saved_thumbnails,
 )
+from boosty_downloader.domain.download_failure import DownloadFailure
 from boosty_downloader.domain.library import PostIdentity
 from boosty_downloader.domain.post_data_chunks import (
     PostDataChunkAudio,
@@ -50,6 +51,7 @@ from boosty_downloader.infrastructure.post_media_downloader import (
 )
 
 if TYPE_CHECKING:
+    from collections.abc import Iterator
     from pathlib import Path
     from uuid import UUID
 
@@ -124,7 +126,7 @@ class DownloadSinglePostUseCase:
                 self.post_dto.id,
                 self.post_dto.id,
                 'Post access was lost',
-                retryable=False,
+                failure=DownloadFailure.unavailable,
             )
         self._needs_render = False
         preparer = PostPreparer(
@@ -138,7 +140,7 @@ class DownloadSinglePostUseCase:
             self.post_dto,
             self.context.filters,
             datetime.now(timezone.utc),
-            checked_unavailable_ids=self.run_progress.checked_unavailable_ids,
+            deferred_media_ids=self.run_progress.deferred_media_ids,
         )
         self.context.post_locations.reserve(prepared.live.post, prepared.folder)
         self.destination = self.context.library_root / prepared.folder
@@ -169,7 +171,6 @@ class DownloadSinglePostUseCase:
                 prepared.reconciliation.download_ids,
                 post_task,
             )
-            self._raise_unavailable(state)
         finally:
             self.context.progress_reporter.complete_task(post_task)
 
@@ -284,6 +285,7 @@ class DownloadSinglePostUseCase:
                 failures.append(result)
             elif isinstance(result, BaseException):
                 raise result
+        failures.extend(self._deferred_errors(state, ids))
         if failures:
             raise _retry_failure(failures)
 
@@ -315,7 +317,7 @@ class DownloadSinglePostUseCase:
             # Extractors can include the signed link in their error text.
             resource = error.resource_url.partition('?')[0].partition('#')[0]
             message = error.message.replace(error.resource_url, resource)
-            state.fail(media_id, message, unavailable=not error.retryable)
+            state.fail(media_id, message, failure=error.failure)
             log_resource = resource
             if media.kind is MediaKind.external_video:
                 # External videos can differ only in a private URL query.
@@ -326,7 +328,7 @@ class DownloadSinglePostUseCase:
                 self.post_dto.id,
                 resource,
                 f"Couldn't download resource: {message}",
-                retryable=error.retryable,
+                failure=error.failure,
             ) from error
         else:
             if state.complete(media_id, result):
@@ -374,19 +376,27 @@ class DownloadSinglePostUseCase:
                     chunk, progress, reserve=reserve
                 )
 
-    def _raise_unavailable(self, state: PostDownloadState) -> None:
+    def _deferred_errors(
+        self, state: PostDownloadState, attempted: list[str]
+    ) -> Iterator[ApplicationFailedDownloadError]:
+        """Report earlier failures even when a peer succeeds on retry."""
+        deferred = self.run_progress.deferred_media_ids.difference(attempted)
+        if not deferred:
+            return
         for media_id, entry in state.record.media.items():
             if (
-                entry.status is MediaStatus.unavailable
+                media_id in deferred
                 and entry.removed_at is None
-                and media_id in self.run_progress.checked_unavailable_ids
+                and entry.status in (MediaStatus.failed, MediaStatus.unavailable)
                 and MEDIA_KIND_TO_FILTER[entry.kind] in self.context.filters
             ):
-                raise ApplicationFailedDownloadError(
+                yield ApplicationFailedDownloadError(
                     self.post_dto.id,
                     media_id,
-                    entry.error or 'Media unavailable',
-                    retryable=False,
+                    entry.error or 'Media transfer failed',
+                    failure=DownloadFailure.blocked
+                    if entry.status is MediaStatus.failed
+                    else DownloadFailure.unavailable,
                 )
 
 
@@ -398,10 +408,12 @@ def _page_location(state: PostDownloadState) -> PostPageLocation:
 def _retry_failure(
     failures: list[ApplicationFailedDownloadError],
 ) -> ApplicationFailedDownloadError:
-    for failure in failures:
-        if failure.retryable and is_expired_link_error(failure):
-            return failure
-    return next((failure for failure in failures if failure.retryable), failures[0])
+    transient = [e for e in failures if e.failure is DownloadFailure.transient]
+    if transient:
+        return next((e for e in transient if is_expired_link_error(e)), transient[0])
+    return next(
+        (e for e in failures if e.failure is DownloadFailure.blocked), failures[0]
+    )
 
 
 def _media_label(chunk: DownloadableMediaChunk) -> str:

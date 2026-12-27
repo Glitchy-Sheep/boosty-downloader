@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 from asyncio import CancelledError
 from copy import deepcopy
 from dataclasses import dataclass
@@ -42,6 +43,7 @@ from boosty_downloader.domain.stored_post import (
 from boosty_downloader.infrastructure.boosty_api.models.post.post import PostDTO
 from boosty_downloader.infrastructure.file_downloader import (
     DownloadCancelledError,
+    DownloadIOFailureError,
     DownloadTimeoutError,
 )
 from boosty_downloader.infrastructure.library.errors import InvalidAuthorRecordError
@@ -155,12 +157,15 @@ class _Run:
     reporter: Mock
     transfers: _Transfers
 
-    def prepare(self) -> _Attempt:
+    def prepare(self, progress: PostRunProgress | None = None) -> _Attempt:
         prepared = PostPreparer(
             self.context.library_root, self.store, AUTHOR, BoostyOkVideoType.medium
         ).prepare(_post(), self.context.filters, datetime.now(timezone.utc))
         state = PostDownloadState(
-            self.context.library_root, self.store, prepared, PostRunProgress()
+            self.context.library_root,
+            self.store,
+            prepared,
+            progress or PostRunProgress(),
         )
         if prepared.needs_update:
             state.save_initial()
@@ -241,6 +246,23 @@ async def test_prepared_retry_reuses_the_completed_preview(run: _Run) -> None:
 
     assert retry.prepared.preview_download_ids == ()
     assert run.transfers.preview_calls == [VIDEO_MEDIA_ID]
+    assert run.saved().media[VIDEO_MEDIA_ID].preview_path == PREVIEW_PATH
+
+
+async def test_blocked_preview_waits_for_the_next_run_without_blocking_its_video(
+    run: _Run,
+) -> None:
+    progress = PostRunProgress()
+    run.transfers.error = DownloadIOFailureError(
+        'https://images.example/preview', cause=OSError(errno.ENOSPC, 'full')
+    )
+    await run.previews(run.prepare(progress))
+    run.transfers.error = None
+    await run.previews(run.prepare(progress))
+    assert run.transfers.preview_calls == [VIDEO_MEDIA_ID]
+    assert not progress.deferred_media_ids
+    assert run.saved().media[VIDEO_MEDIA_ID].preview_path is None
+    await run.previews(run.prepare())
     assert run.saved().media[VIDEO_MEDIA_ID].preview_path == PREVIEW_PATH
 
 

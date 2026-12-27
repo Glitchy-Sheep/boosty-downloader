@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING
 from boosty_downloader.application.exceptions.application_errors import (
     ApplicationCancelledError,
 )
+from boosty_downloader.domain.download_failure import DownloadFailure
 from boosty_downloader.infrastructure.file_downloader import (
     DownloadCancelledError,
     DownloadError,
@@ -24,7 +25,7 @@ async def ensure_post_previews(
     context: DownloadContext, state: PostDownloadState, prepared: PreparedPost
 ) -> None:
     """Fetch planned previews and persist each successful path before continuing."""
-    for media_id in prepared.preview_download_ids:
+    for media_id in state.pending_previews():
         url = prepared.live.media[media_id].preview_url
         if not url:
             continue
@@ -49,5 +50,10 @@ async def _download_preview(
     except (CancelledError, DownloadCancelledError) as error:
         raise ApplicationCancelledError(state.record.post.id) from error
     except (DownloadError, OSError, ValueError) as error:
+        if (
+            isinstance(error, DownloadError)
+            and error.failure is DownloadFailure.blocked
+        ):
+            state.defer_preview(media_id)
         context.progress_reporter.warn(f'Could not download video preview: {error}')
         return None

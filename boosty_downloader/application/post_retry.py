@@ -14,6 +14,7 @@ from boosty_downloader.application.post_access import observe_post_access
 from boosty_downloader.application.use_cases.download_single_post import (
     DownloadSinglePostUseCase,
 )
+from boosty_downloader.domain.download_failure import DownloadFailure
 from boosty_downloader.domain.post_folder import compose_post_directory_name
 from boosty_downloader.infrastructure.boosty_api.core.client import (
     BoostyAPIClient,
@@ -106,13 +107,16 @@ class PostDownloadRetrier:
                             attempt_state, PostOutcome.failed, failed_posts
                         )
                     continue
-                if not e.retryable:
+                if e.failure is DownloadFailure.unavailable:
                     outcome = self._skip_unavailable(
                         attempt_state.folder_name, failed_posts, e
                     )
                     return await self._finish(attempt_state, outcome, failed_posts)
-                if attempt == MAX_DOWNLOAD_ATTEMPTS:
-                    outcome = self._skip_after_retries(
+                if (
+                    e.failure is DownloadFailure.blocked
+                    or attempt == MAX_DOWNLOAD_ATTEMPTS
+                ):
+                    outcome = self._skip_failed(
                         attempt_state.folder_name, failed_posts, e, attempts=attempt
                     )
                     return await self._finish(attempt_state, outcome, failed_posts)
@@ -199,7 +203,7 @@ class PostDownloadRetrier:
         except OSError as error:
             self.context.progress_reporter.warn(f'Could not write failure log: {error}')
 
-    def _skip_after_retries(
+    def _skip_failed(
         self,
         folder_name: str,
         failed_posts: list[str],
@@ -207,12 +211,11 @@ class PostDownloadRetrier:
         *,
         attempts: int,
     ) -> PostOutcome:
-        """Give up on a post whose known failure survived all retries."""
-        hint = f' Hint: {PATH_TOO_LONG_HINT}.' if is_path_too_long_error(error) else ''
-        failed_posts.append(f'{folder_name} ({error.message}){hint}')
+        """Report a failed post when another attempt cannot help this run."""
+        failed_posts.append(f'{folder_name} ({error.message})')
+        unit = 'attempt' if attempts == 1 else 'attempts'
         self.context.progress_reporter.error(
-            f'Skip post after {attempts} failed attempts: '
-            f'{folder_name} ({error.message}){hint}'
+            f'Skip post after {attempts} failed {unit}: {folder_name} ({error.message})'
         )
         return PostOutcome.failed
 

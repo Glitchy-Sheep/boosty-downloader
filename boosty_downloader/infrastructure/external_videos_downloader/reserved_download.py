@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 from asyncio import CancelledError, get_running_loop, wait
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from functools import partial
 from stat import S_ISREG
 from threading import Event
 from typing import TYPE_CHECKING, TypeVar
 
+from boosty_downloader.infrastructure.file_downloader import DownloadIOFailureError
 from boosty_downloader.infrastructure.library._media_paths import is_link
 from boosty_downloader.infrastructure.media_output_paths import create_media_parent
 from boosty_downloader.infrastructure.media_publication import publish_completed_file
@@ -50,7 +51,9 @@ async def download_reserved_video(
     stopped = Event()
     prepared = await _run_worker(partial(downloader.prepare_video, url), stopped)
     target = reserve(prepared.filename)
-    with _owned_workspace(target) as workspace:
+    with ExitStack() as stack:
+        with _video_output_errors(url):
+            workspace = stack.enter_context(_owned_workspace(target))
         transfer = partial(
             downloader.download_prepared,
             prepared,
@@ -58,7 +61,14 @@ async def download_reserved_video(
             _progress_relay(stopped, progress_hook),
         )
         source = await _run_worker(transfer, stopped)
-        return _publish_output(source, workspace, target, prepared.filename, reserve)
+        _validate_output(source, workspace.directory)
+        if source.name != prepared.filename:
+            target = _same_owner(target, reserve(source.name))
+        with _video_output_errors(url):
+            destination = create_media_parent(
+                target.library_root, target.post_folder, target.relative_path
+            )
+            return publish_completed_file(source, destination)
 
 
 @contextmanager
@@ -78,20 +88,15 @@ def _owned_workspace(target: MediaTarget) -> Generator[MediaWorkspace, None, Non
         yield workspace
 
 
-def _publish_output(
-    source: Path,
-    workspace: MediaWorkspace,
-    target: MediaTarget,
-    filename: str,
-    reserve: ReserveMediaPath,
-) -> PublishedFile:
-    _validate_output(source, workspace.directory)
-    if source.name != filename:
-        target = _same_owner(target, reserve(source.name))
-    destination = create_media_parent(
-        target.library_root, target.post_folder, target.relative_path
-    )
-    return publish_completed_file(source, destination)
+@contextmanager
+def _video_output_errors(url: str) -> Generator[None, None, None]:
+    """Translate output failures only. Reservation errors belong to the post store."""
+    try:
+        yield
+    except FileExistsError:
+        raise
+    except OSError as error:
+        raise DownloadIOFailureError(url, cause=error) from error
 
 
 def _progress_relay(

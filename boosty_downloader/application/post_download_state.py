@@ -13,6 +13,7 @@ from boosty_downloader.application.media_paths import (
     reserve_media_path,
 )
 from boosty_downloader.application.post_pages import invalidate_post_page
+from boosty_downloader.domain.download_failure import DownloadFailure
 from boosty_downloader.domain.stored_post import MediaKind, MediaStatus
 from boosty_downloader.infrastructure.library._media_paths import is_link
 from boosty_downloader.infrastructure.media_output_paths import (
@@ -35,7 +36,8 @@ class PostRunProgress:
     """Media outcomes counted or checked during this post's entire retry run."""
 
     counted_media_ids: set[str] = field(default_factory=set[str])
-    checked_unavailable_ids: set[str] = field(default_factory=set[str])
+    deferred_media_ids: set[str] = field(default_factory=set[str])
+    deferred_preview_ids: set[str] = field(default_factory=set[str])
     deleted_media_count: int = 0
 
 
@@ -118,6 +120,18 @@ class PostDownloadState:
         self._progress.counted_media_ids.add(media_id)
         return first_completion
 
+    def pending_previews(self) -> tuple[str, ...]:
+        """Return the previews still eligible for this post's retry run."""
+        return tuple(
+            media_id
+            for media_id in self._prepared.preview_download_ids
+            if media_id not in self._progress.deferred_preview_ids
+        )
+
+    def defer_preview(self, media_id: str) -> None:
+        """Skip a blocked preview without affecting its video."""
+        self._progress.deferred_preview_ids.add(media_id)
+
     def preview_path_reservations(self, media_id: str) -> frozenset[str]:
         """Protect every primary path and other previews during an image transfer."""
         reservations = get_media_path_reservations(
@@ -156,13 +170,23 @@ class PostDownloadState:
         media = {**self._record.media, media_id: replace(entry, thumbnail_path=path)}
         self._save(replace(self._record, media=media))
 
-    def fail(self, media_id: str, error: str, *, unavailable: bool = False) -> None:
+    def fail(
+        self,
+        media_id: str,
+        error: str,
+        *,
+        failure: DownloadFailure = DownloadFailure.transient,
+    ) -> None:
         """Persist failure before any asynchronous logging or next retry."""
         entry = self._record.media[media_id]
-        status = _failure_status(unavailable=unavailable)
+        status = (
+            MediaStatus.unavailable
+            if failure is DownloadFailure.unavailable
+            else MediaStatus.failed
+        )
         self._save_entry(media_id, replace(entry, status=status, error=error))
-        if unavailable:
-            self._progress.checked_unavailable_ids.add(media_id)
+        if failure is not DownloadFailure.transient:
+            self._progress.deferred_media_ids.add(media_id)
 
     def mark_rendered(self, template_version: int) -> None:
         """Save the template marker after the complete page was rendered."""
@@ -215,12 +239,6 @@ def _same_suffix(path: str, filename: str) -> bool:
         PurePosixPath(path).suffix.casefold()
         == PurePosixPath(filename).suffix.casefold()
     )
-
-
-def _failure_status(*, unavailable: bool) -> MediaStatus:
-    if unavailable:
-        return MediaStatus.unavailable
-    return MediaStatus.failed
 
 
 def _media_folder(kind: MediaKind) -> str:

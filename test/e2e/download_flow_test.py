@@ -8,6 +8,7 @@ External video tests can run the installed yt-dlp against the same server.
 from __future__ import annotations
 
 import asyncio
+import errno
 import json
 import uuid
 from dataclasses import dataclass
@@ -60,7 +61,11 @@ from boosty_downloader.application.use_cases.plan_download import (
 )
 from boosty_downloader.domain.content_types import DownloadContentTypeFilter
 from boosty_downloader.domain.stored_post import MediaKind, MediaStatus
+from boosty_downloader.infrastructure import file_downloader
 from boosty_downloader.infrastructure.boosty_api.core.client import BoostyAPIClient
+from boosty_downloader.infrastructure.external_videos_downloader import (
+    reserved_download,
+)
 from boosty_downloader.infrastructure.external_videos_downloader.external_videos_downloader import (
     ExternalVideosDownloader,
     ExtVideoUnavailableError,
@@ -74,6 +79,7 @@ from boosty_downloader.infrastructure.loggers.failed_downloads_logger import (
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
+    from os import stat_result
     from typing import Any
 
     from yarl import URL
@@ -840,6 +846,104 @@ async def test_retry_keeps_successful_peer_of_the_same_kind(tmp_path: Path) -> N
     assert stats.downloaded_bytes == len(
         b'png bytesmp4 bytesfile bytesfile bytesmp3 bytes'
     )
+
+
+@pytest.mark.parametrize(
+    ('code', 'reason'),
+    [
+        (errno.ENOSPC, 'No space left'),
+        (errno.EFBIG, 'file size limit'),
+        (errno.ENAMETOOLONG, 'move the destination folder closer'),
+    ],
+)
+async def test_blocked_video_write_waits_for_next_sync_while_a_peer_retries(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, code: int, reason: str
+) -> None:
+    publish = file_downloader.publish_completed_file
+    original_lstat = Path.lstat
+    blocked: Path | None = None
+
+    def checked_lstat(path: Path) -> stat_result:
+        if code == errno.ENAMETOOLONG and path == blocked:
+            raise OSError(code, 'Path too long')
+        return original_lstat(path)
+
+    def fail_video(source: Path, destination: Path) -> PublishedFile:
+        nonlocal blocked
+        if destination.suffix == '.mp4':
+            blocked = destination
+            raise OSError(code, 'Cannot write video')
+        return publish(source, destination)
+
+    served: list[str] = []
+    reporter = _QuietReporter()
+    async with TestServer(_build_app(served, fail_first_file=True)) as server:
+        with monkeypatch.context() as first:
+            first.setattr(file_downloader, 'publish_completed_file', fail_video)
+            first.setattr(Path, 'lstat', checked_lstat)
+            stats = await _run_download(tmp_path, server.make_url('/'), reporter)
+        assert served.count('/medium.mp4') == 1
+        assert served.count(f'/file/{FILE_ID}') == 2
+        assert stats.posts_failed == 1
+        assert any(reason in error for error in reporter.errors)
+        post = JsonPostStore(tmp_path).find_post(AUTHOR, POST_ID)
+        assert post is not None
+        assert post.record is not None
+        video = post.record.media[f'boosty_video:{VIDEO_ID}']
+        assert video.status is MediaStatus.failed
+        assert post.record.media[f'file:{FILE_ID}'].status is MediaStatus.downloaded
+        served.clear()
+        retry = await _run_download(tmp_path, server.make_url('/'), _QuietReporter())
+
+    assert served == ['/medium.mp4']
+    assert retry.posts_downloaded == 1
+    assert retry.media == MediaCounts(boosty_videos=1)
+    _assert_post_tree(tmp_path)
+
+
+async def test_blocked_external_video_is_failed_without_losing_a_peers_retry(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def full_disk(_source: Path, _destination: Path) -> PublishedFile:
+        raise OSError(errno.ENOSPC, 'Destination is full')
+
+    payload = synthetic_post()
+    payload['data'].append({'type': 'video', 'url': 'https://cdn.example/external.mp4'})
+    served: list[str] = []
+    app = _build_app(served, fail_first_file=True, payload=payload)
+    async with TestServer(app) as server:
+        with monkeypatch.context() as first:
+            first.setattr(reserved_download, 'publish_completed_file', full_disk)
+            stats = await _run_download(
+                tmp_path,
+                server.make_url('/'),
+                _QuietReporter(),
+                external_videos=ExternalVideosDownloader(),
+            )
+        assert stats.posts_failed == 1
+        assert served.count(f'/file/{FILE_ID}') == 2
+        located = JsonPostStore(tmp_path).find_post(AUTHOR, POST_ID)
+        assert located is not None
+        assert located.record is not None
+        video = next(
+            item
+            for item in located.record.media.values()
+            if item.kind is MediaKind.external_video
+        )
+        assert video.status is MediaStatus.failed
+        assert video.error
+        assert 'No space left' in video.error
+        assert located.record.media[f'file:{FILE_ID}'].status is MediaStatus.downloaded
+        served.clear()
+        retry = await _run_download(
+            tmp_path,
+            server.make_url('/'),
+            _QuietReporter(),
+            external_videos=ExternalVideosDownloader(),
+        )
+    assert retry.posts_downloaded == 1
+    assert retry.media == MediaCounts(external_videos=1)
+    assert set(served) == {'/external.mp4'}
 
 
 async def test_unavailable_video_does_not_block_retry_of_a_transient_file(

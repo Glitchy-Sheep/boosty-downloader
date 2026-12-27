@@ -18,6 +18,7 @@ from boosty_downloader.application.post_download_state import (
 from boosty_downloader.application.post_preparation import PreparedPost
 from boosty_downloader.application.reconcile import ReconcileResult
 from boosty_downloader.domain.disk_snapshot import DiskSnapshot
+from boosty_downloader.domain.download_failure import DownloadFailure
 from boosty_downloader.domain.stored_post import (
     MediaEntry,
     MediaKind,
@@ -261,12 +262,12 @@ def test_failed_completion_save_keeps_pending_state_and_uncounted_progress(
 def test_unavailable_result_is_saved_and_checked_only_once_this_run(
     attempt: Attempt,
 ) -> None:
-    attempt.state.fail(FILE_ID, 'Gone from source', unavailable=True)
+    attempt.state.fail(FILE_ID, 'Gone from source', failure=DownloadFailure.unavailable)
     attempt.state.fail(IMAGE_ID, 'Network interrupted')
 
     assert attempt.saved().media[FILE_ID].status is MediaStatus.unavailable
     assert attempt.saved().media[IMAGE_ID].status is MediaStatus.failed
-    assert attempt.progress.checked_unavailable_ids == {FILE_ID}
+    assert attempt.progress.deferred_media_ids == {FILE_ID}
 
 
 def test_failed_unavailable_save_does_not_suppress_a_later_retry(
@@ -276,10 +277,12 @@ def test_failed_unavailable_save_does_not_suppress_a_later_retry(
     monkeypatch.setattr(attempt.store, 'save_post', _deny_save)
 
     with pytest.raises(OSError, match='Record save failed'):
-        attempt.state.fail(FILE_ID, 'Gone from source', unavailable=True)
+        attempt.state.fail(
+            FILE_ID, 'Gone from source', failure=DownloadFailure.unavailable
+        )
 
     assert attempt.state.record == before
-    assert not attempt.progress.checked_unavailable_ids
+    assert not attempt.progress.deferred_media_ids
 
 
 @pytest.mark.parametrize('different_path', ['outside.bin', 'files/another.zip'])

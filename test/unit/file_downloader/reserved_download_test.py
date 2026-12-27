@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import errno
 import gzip
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, replace
@@ -13,6 +14,7 @@ from aiohttp import ClientPayloadError, ClientTimeout, SocketTimeoutError, web
 from aiohttp.test_utils import TestServer
 from aiohttp_retry import ExponentialRetry, RetryClient
 
+from boosty_downloader.domain.download_failure import DownloadFailure
 from boosty_downloader.infrastructure.file_downloader import (
     DownloadCancelledError,
     DownloadConnectionError,
@@ -235,6 +237,45 @@ async def test_rejected_response_never_reserves_a_destination(tmp_path: Path) ->
     assert is_expired_link_error(caught.value)
     assert caught.value.file is None
     assert not root.exists()
+
+
+@pytest.mark.parametrize(
+    'code',
+    [
+        errno.ENOSPC,
+        errno.EFBIG,
+        errno.EACCES,
+        errno.EROFS,
+        errno.ENOENT,
+        errno.ENAMETOOLONG,
+        *([errno.EDQUOT] if hasattr(errno, 'EDQUOT') else []),
+    ],
+)
+def test_persistent_local_write_error_is_blocked_until_resync(code: int) -> None:
+    error = DownloadIOFailureError('https://cdn.example', cause=OSError(code, 'write'))
+    assert error.failure is DownloadFailure.blocked
+
+
+@pytest.mark.parametrize(
+    ('code', 'mapped', 'expected'),
+    [
+        (32, errno.EACCES, DownloadFailure.transient),
+        (33, errno.EACCES, DownloadFailure.transient),
+        (39, errno.EINVAL, DownloadFailure.blocked),
+        (223, errno.EINVAL, DownloadFailure.blocked),
+        (1295, errno.EINVAL, DownloadFailure.blocked),
+        (206, errno.ENOENT, DownloadFailure.blocked),
+    ],
+)
+def test_windows_write_errors_keep_their_meaning(
+    code: int, mapped: int, expected: DownloadFailure
+) -> None:
+    class WindowsWriteError(OSError):
+        winerror = code
+
+    cause = WindowsWriteError(mapped, 'write')
+    error = DownloadIOFailureError('https://cdn.example', cause=cause)
+    assert error.failure is expected
 
 
 async def test_occupied_final_file_is_preserved_and_not_reported_for_deletion(

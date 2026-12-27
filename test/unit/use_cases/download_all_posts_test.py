@@ -25,6 +25,7 @@ from boosty_downloader.application.use_cases.download_all_posts import (
 from boosty_downloader.application.use_cases.download_single_post import (
     DownloadSinglePostUseCase,
 )
+from boosty_downloader.domain.download_failure import DownloadFailure
 from boosty_downloader.infrastructure.boosty_api.core.client import (
     BoostyAPIUnknownError,
 )
@@ -304,7 +305,7 @@ async def test_gone_videos_are_not_a_failure_streak(
                 post_uuid=post_id,
                 message='External video unavailable: This video is unavailable',
                 resource='https://www.youtube.com/watch?v=gone',
-                retryable=False,
+                failure=DownloadFailure.unavailable,
             )
             for post_id in post_ids
         },

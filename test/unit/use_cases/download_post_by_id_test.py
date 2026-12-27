@@ -24,6 +24,7 @@ from boosty_downloader.application.use_cases.download_post_by_id import (
 from boosty_downloader.application.use_cases.download_single_post import (
     DownloadSinglePostUseCase,
 )
+from boosty_downloader.domain.download_failure import DownloadFailure
 from boosty_downloader.infrastructure.boosty_api.core.client import (
     BoostyAPIInvalidPostReferenceError,
     BoostyAPINoPostError,
@@ -297,7 +298,7 @@ async def test_a_gone_video_ends_the_post_after_one_attempt(
             post_uuid=POST_UUID,
             message='External video unavailable: This video is unavailable',
             resource='https://www.youtube.com/watch?v=gone',
-            retryable=False,
+            failure=DownloadFailure.unavailable,
         ),
     )
     _disable_retry_sleep(monkeypatch)

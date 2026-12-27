@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import http
 import mimetypes
 from asyncio import CancelledError
@@ -14,6 +15,7 @@ from typing import TYPE_CHECKING, Final
 from aiohttp import ClientConnectionError, ClientPayloadError
 from yarl import URL
 
+from boosty_downloader.domain.download_failure import DownloadFailure
 from boosty_downloader.domain.media_size import (
     expected_transfer_size,
     matches_media_size,
@@ -25,7 +27,9 @@ from boosty_downloader.infrastructure.media_workspace import (
 )
 from boosty_downloader.infrastructure.media_writer import open_media_writer
 from boosty_downloader.infrastructure.path_sanitizer import (
+    PATH_TOO_LONG_HINT,
     compose_filename,
+    is_path_too_long_error,
 )
 
 if TYPE_CHECKING:
@@ -44,6 +48,10 @@ if TYPE_CHECKING:
 
 
 _DEFAULT_CHUNK_SIZE_BYTES: Final = 2097152
+_WINERROR_DISK_FULL: Final = (39, 112)
+_WINERROR_FILE_TOO_LARGE: Final = 223
+_WINERROR_DISK_QUOTA_EXCEEDED: Final = 1295
+_WINERROR_SHARING_OR_LOCK_VIOLATION: Final = (32, 33)
 
 
 @dataclass
@@ -88,11 +96,19 @@ class DownloadError(Exception):
     file: Path | None
     resource_url: str
 
-    def __init__(self, message: str, file: Path | None, resource_url: str) -> None:
+    def __init__(
+        self,
+        message: str,
+        file: Path | None,
+        resource_url: str,
+        *,
+        failure: DownloadFailure = DownloadFailure.transient,
+    ) -> None:
         super().__init__(message)
         self.message = message
         self.file = file
         self.resource_url = resource_url
+        self.failure = failure
 
 
 class DownloadCancelledError(DownloadError):
@@ -123,10 +139,50 @@ class DownloadConnectionError(DownloadError):
 
 
 class DownloadIOFailureError(DownloadError):
-    """Exception raised when there was an IOError during the download"""
+    """The destination could not be written or published."""
 
-    def __init__(self, resource_url: str, file: Path | None = None) -> None:
-        super().__init__('Failed during I/O operation', file, resource_url=resource_url)
+    def __init__(
+        self,
+        resource_url: str,
+        file: Path | None = None,
+        *,
+        cause: OSError | None = None,
+    ) -> None:
+        reason = _blocked_write_reason(cause) if cause is not None else None
+        super().__init__(
+            reason or 'Failed during I/O operation',
+            file,
+            resource_url=resource_url,
+            failure=DownloadFailure.blocked if reason else DownloadFailure.transient,
+        )
+
+
+def _capacity_error(error: OSError) -> str | None:
+    """Windows can report a full handle, an oversized file or a quota as EINVAL."""
+    winerror = getattr(error, 'winerror', None)
+    if error.errno == errno.ENOSPC or winerror in _WINERROR_DISK_FULL:
+        return 'No space left on the destination disk'
+    if error.errno == errno.EFBIG or winerror == _WINERROR_FILE_TOO_LARGE:
+        return 'The download exceeds the file size limit'
+    if winerror == _WINERROR_DISK_QUOTA_EXCEEDED or (
+        hasattr(errno, 'EDQUOT') and error.errno == errno.EDQUOT
+    ):
+        return 'The destination disk quota is exhausted'
+    return None
+
+
+def _blocked_write_reason(error: OSError) -> str | None:
+    """Keep temporary sharing and lock violations eligible for retry."""
+    if is_path_too_long_error(error):
+        return f'Download path is too long. Hint: {PATH_TOO_LONG_HINT}.'
+    if error.errno in (errno.ENOENT, errno.ENOTDIR, errno.EISDIR):
+        return 'Cannot write the destination path. Check the selected folder.'
+    if (
+        error.errno in (errno.EACCES, errno.EPERM, errno.EROFS)
+        and getattr(error, 'winerror', None) not in _WINERROR_SHARING_OR_LOCK_VIOLATION
+    ):
+        return 'Cannot write the destination. Check folder permissions.'
+    return _capacity_error(error)
 
 
 class DownloadUnexpectedStatusError(DownloadError):
@@ -333,4 +389,4 @@ def download_errors(url: str) -> Generator[None, None, None]:
     ) as error:
         raise DownloadConnectionError(resource_url=url) from error
     except OSError as error:
-        raise DownloadIOFailureError(resource_url=url) from error
+        raise DownloadIOFailureError(resource_url=url, cause=error) from error

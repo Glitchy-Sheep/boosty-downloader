@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING
 
 from yarl import URL
 
+from boosty_downloader.domain.download_failure import DownloadFailure
 from boosty_downloader.domain.post_data_chunks import PostDataChunkFile
 from boosty_downloader.infrastructure.external_videos_downloader.external_videos_downloader import (
     ExtVideoError,
@@ -23,6 +24,7 @@ from boosty_downloader.infrastructure.external_videos_downloader.external_videos
 from boosty_downloader.infrastructure.file_downloader import (
     DownloadCancelledError,
     DownloadError,
+    DownloadIOFailureError,
     ReservedDownloadFileConfig,
     download_reserved_file,
 )
@@ -71,15 +73,14 @@ class MediaDownloadError(Exception):
         resource_url: str,
         file: Path | None = None,
         *,
-        retryable: bool = True,
+        failure: DownloadFailure = DownloadFailure.transient,
     ) -> None:
         super().__init__(message)
         self.message = message
         self.resource_url = resource_url
         # Optional resource path for reporting; this error never owns cleanup.
         self.file = file
-        # False when the piece is gone for good: another attempt cannot help.
-        self.retryable = retryable
+        self.failure = failure
 
 
 _EXT_VIDEO_INFO_FAILED = (
@@ -188,10 +189,16 @@ class PostMediaDownloader:
             )
         except ExtVideoInterruptedByUserError as e:
             raise CancelledError from e
+        except DownloadIOFailureError as e:
+            raise MediaDownloadError(
+                e.message, resource_url=video.url, failure=e.failure
+            ) from e
         except ExtVideoUnavailableError as e:
             message = f'{_EXT_VIDEO_UNAVAILABLE}: {e.reason}'
             raise MediaDownloadError(
-                message, resource_url=e.video_url or video.url, retryable=False
+                message,
+                resource_url=e.video_url or video.url,
+                failure=DownloadFailure.unavailable,
             ) from e
         except ExtVideoInfoError as e:
             raise MediaDownloadError(
@@ -243,5 +250,5 @@ class PostMediaDownloader:
             raise CancelledError from error
         except DownloadError as error:
             raise MediaDownloadError(
-                error.message, resource_url=error.resource_url
+                error.message, resource_url=error.resource_url, failure=error.failure
             ) from error

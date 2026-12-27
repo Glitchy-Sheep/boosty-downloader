@@ -22,6 +22,7 @@ from boosty_downloader.application.use_cases.download_single_post import (
     DownloadSinglePostUseCase,
 )
 from boosty_downloader.domain.content_types import DownloadContentTypeFilter
+from boosty_downloader.domain.download_failure import DownloadFailure
 from boosty_downloader.domain.stored_post import MediaStatus
 from boosty_downloader.infrastructure.boosty_api.models.post.post import PostDTO
 from boosty_downloader.infrastructure.file_downloader import (
@@ -103,24 +104,28 @@ async def test_media_error_is_saved_logged_and_translated(
     assert entry.error == 'gone'
 
 
-@pytest.mark.parametrize('retryable', [True, False], ids=['retryable', 'gone'])
-async def test_retry_flag_controls_the_application_error_and_saved_status(
-    tmp_path: Path, *, retryable: bool
+@pytest.mark.parametrize(
+    ('failure', 'status', 'deferred'),
+    [
+        (DownloadFailure.transient, MediaStatus.failed, False),
+        (DownloadFailure.blocked, MediaStatus.failed, True),
+        (DownloadFailure.unavailable, MediaStatus.unavailable, True),
+    ],
+)
+async def test_failure_controls_the_application_error_and_saved_status(
+    tmp_path: Path, failure: DownloadFailure, status: MediaStatus, *, deferred: bool
 ) -> None:
     use_case = _use_case(
         tmp_path,
-        MediaDownloadError('gone', resource_url=RESOURCE, retryable=retryable),
+        MediaDownloadError('failed', resource_url=RESOURCE, failure=failure),
     )
 
     with pytest.raises(ApplicationFailedDownloadError) as info:
         await use_case.execute()
 
-    assert info.value.retryable is retryable
-    expected = MediaStatus.failed if retryable else MediaStatus.unavailable
-    assert _entry(use_case).status is expected
-    assert (
-        f'file:{FILE_ID}' in use_case.run_progress.checked_unavailable_ids
-    ) is not retryable
+    assert info.value.failure is failure
+    assert _entry(use_case).status is status
+    assert (f'file:{FILE_ID}' in use_case.run_progress.deferred_media_ids) is deferred
 
 
 async def test_expired_link_stays_detectable_through_cause_chain(
@@ -157,7 +162,9 @@ async def test_cancellation_is_neither_logged_nor_recorded_as_media_failure(
 async def test_failure_log_error_keeps_original_media_error_and_saved_outcome(
     tmp_path: Path,
 ) -> None:
-    media_error = MediaDownloadError('gone', RESOURCE, retryable=False)
+    media_error = MediaDownloadError(
+        'gone', RESOURCE, failure=DownloadFailure.unavailable
+    )
     use_case = _use_case(tmp_path, media_error)
     cast('AsyncMock', use_case.context.failed_logger).add_error.side_effect = OSError(
         'log denied'
@@ -167,7 +174,7 @@ async def test_failure_log_error_keeps_original_media_error_and_saved_outcome(
         await use_case.execute()
 
     assert info.value.__cause__ is media_error
-    assert not info.value.retryable
+    assert info.value.failure is DownloadFailure.unavailable
     assert _entry(use_case).status is MediaStatus.unavailable
     cast('Mock', use_case.context.progress_reporter).warn.assert_called_once_with(
         'Could not write failure log: log denied'
