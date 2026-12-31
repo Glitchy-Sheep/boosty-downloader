@@ -184,7 +184,8 @@ Omit the creator to render the whole library. The command needs no credentials o
 - Cancellation preserves finished pieces. A forced interruption may leave the previous HTML page until the next run rebuilds it.
 - A page-rendering failure does not discard downloaded media. The post remains unsuccessful so that another run can rebuild the page.
 - Download failures are recorded in `failed_downloads.log` inside the creator's folder, and the run ends with a summary.
-- After 5 failed posts in a row, the downloader stops. Add `--skip-all-failures` to continue despite a failure streak.
+- A bulk download exits with code `1` if any post still failed after retries, even when later posts succeeded. Locked posts and posts skipped by filters do not count as failures.
+- After 5 failed posts in a row, the downloader stops. Add `--skip-all-failures` to continue despite a failure streak. This flag keeps the same exit codes.
 - `download --post-url` uses the same retry and recovery behavior for one post.
 
 After fixing the cause, run the same command again. The downloader reads the records and local files and fetches only the selected pieces still eligible for download.

@@ -224,7 +224,6 @@ async def _download_handler(  # noqa: PLR0913
             ),
         )
 
-        failed = False
         completed = False
         try:
             if post_id is not None:
@@ -248,6 +247,7 @@ async def _download_handler(  # noqa: PLR0913
                     download_context=downloading_context,
                     skip_all_failures=skip_all_failures,
                 ).execute()
+                failed = downloading_context.run_statistics.posts_failed > 0
             completed = True
         finally:
             # Also after a systemic stop or Ctrl+C: what got done is still news.

@@ -50,6 +50,7 @@
 - When Boosty rejects a post link with HTTP 400, `download --post-url` asks for the full post URL.
 - Downloaded filenames, author folders and thumbnail records follow the same Windows device name rules on all platforms.
 - Interrupted downloads show partial results and pending page checks. Repeated post IDs in a blog listing are processed once in downloads and dry-run.
+- Bulk downloads exit with code `1` if any post failed, including runs with `--skip-all-failures`. Successful retries and intentional skips keep exit code `0`.
 
 - The saved-page theme switcher works when browser storage is unavailable, including inside the viewer's sandbox. In that case the choice applies only to the current page.
 

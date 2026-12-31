@@ -143,8 +143,8 @@ SkipAllFailuresOption = Annotated[
     bool,
     typer.Option(
         '--skip-all-failures',
-        help='Skip failed posts without limit '
-        'instead of stopping after 5 failures in a row',
+        help='Continue after 5 failures in a row. The command still exits with '
+        'code 1 if any post failed.',
         rich_help_panel=HelpPanels.actions,
     ),
 ]

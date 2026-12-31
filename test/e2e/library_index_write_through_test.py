@@ -30,6 +30,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from support.index_files import damage_index, foreign_database
 from typer.testing import CliRunner
 
+from boosty_downloader.application import post_retry
 from boosty_downloader.cli.commands import check as check_command
 from boosty_downloader.domain.library_marks import PostMarks
 from boosty_downloader.domain.stored_post import MediaStatus
@@ -118,6 +119,37 @@ async def test_download_updates_index_and_preserves_marks_on_repeat(
     if custom_cache:
         assert not (root / '.boosty-downloader' / 'index.db').exists()
         assert not (cache / AUTHOR).exists()
+
+
+@pytest.mark.parametrize(
+    'extra_args', [[], ['--skip-all-failures']], ids=['default', 'continue']
+)
+async def test_bulk_exit_reports_failed_media_after_saving_later_posts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, extra_args: list[str]
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(post_retry, 'MAX_DOWNLOAD_ATTEMPTS', 1)
+    root = tmp_path / 'library'
+    _write_config(tmp_path)
+    args = [*_command(root), *extra_args]
+    later_post = _download_payload()
+    later_post['id'] = '90000000-0000-4000-8000-000000000002'
+    remote = _RemoteAuthor(post=_download_payload(), extra_posts=[later_post])
+    remote.post['data'][-1]['size'] = len(FILE_BYTES) + 1
+    async with TestServer(remote.app()) as server:
+        _local_network(monkeypatch, server, root)
+        result = await asyncio.to_thread(runner.invoke, typer_app, args)
+        assert '1 downloaded, 1 failed' in _plain(result.output)
+        assert result.exit_code == 1, result.output
+        assert isinstance(result.exception, SystemExit)
+        with LibraryIndex(root).connect() as connection:
+            statuses = connection.scalars(select(IndexMedia.status))
+            assert sorted(statuses) == ['downloaded', 'failed']
+
+        remote.post = _download_payload()
+        output = await _invoke(args)
+        assert '1 downloaded, 1 unchanged' in output
+        _assert_saved(root)
 
 
 @pytest.mark.parametrize('mode', ['bulk', 'single'])
