@@ -5,6 +5,8 @@ These classes standardize handling of any download failures from posts or resour
 wrapping lower-level errors into a unified application-level form.
 """
 
+from boosty_downloader.domain.download_failure import DownloadFailure
+
 
 class ApplicationBaseDownloadError(Exception):
     """
@@ -37,18 +39,23 @@ class ApplicationFailedDownloadError(ApplicationBaseDownloadError):
         Identifier or description of the resource that failed to download.
     message : str
         Human-readable details about the failure.
-    retryable : bool
-        False when the resource is gone for good and another attempt cannot help.
+    failure : DownloadFailure
+        Whether another attempt can help during the current sync.
 
     """
 
     def __init__(
-        self, post_uuid: str, resource: str, message: str, *, retryable: bool = True
+        self,
+        post_uuid: str,
+        resource: str,
+        message: str,
+        *,
+        failure: DownloadFailure = DownloadFailure.transient,
     ) -> None:
         super().__init__(post_uuid)
         self.resource = resource
         self.message = message
-        self.retryable = retryable
+        self.failure = failure
 
 
 class ApplicationCancelledError(ApplicationBaseDownloadError):

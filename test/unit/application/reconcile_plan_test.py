@@ -201,9 +201,12 @@ def test_restore_uses_the_media_kind_even_without_a_ready_download(kind: MediaKi
     assert result.record.media[_media_id(kind)].status is MediaStatus.pending
 
 
-def test_unavailable_media_is_checked_once_per_run_without_losing_the_last_result():
+@pytest.mark.parametrize('status', [MediaStatus.failed, MediaStatus.unavailable])
+def test_deferred_media_is_checked_once_per_run_without_losing_the_last_result(
+    status: MediaStatus,
+):
     live = _live(MediaKind.file)
-    stored = _stored(live, MediaStatus.unavailable)
+    stored = _stored(live, status)
     stored.sync.synced_at = NOW
     first = reconcile(stored, live, DiskSnapshot({}), ALL_FILTERS, NOW)
     checked = {FILE_ID}
@@ -214,7 +217,7 @@ def test_unavailable_media_is_checked_once_per_run_without_losing_the_last_resul
         DiskSnapshot({}),
         ALL_FILTERS,
         LATER,
-        checked_unavailable_ids=checked,
+        deferred_media_ids=checked,
     )
     next_run = reconcile(repeated.record, live, DiskSnapshot({}), ALL_FILTERS, LATER)
 
@@ -431,9 +434,7 @@ def test_the_public_result_owns_its_data_without_changing_any_input():
     checked: set[str] = set()
     original = deepcopy((stored, live, disk, filters, checked))
 
-    result = reconcile(
-        stored, live, disk, filters, NOW, checked_unavailable_ids=checked
-    )
+    result = reconcile(stored, live, disk, filters, NOW, deferred_media_ids=checked)
 
     assert result.record is not None
     text = result.record.blocks[0]
@@ -488,7 +489,7 @@ def test_an_unavailable_external_url_is_checked_independently_in_each_post():
         DiskSnapshot({}),
         ALL_FILTERS,
         NOW,
-        checked_unavailable_ids={media_id},
+        deferred_media_ids={media_id},
     )
     second = reconcile(second_stored, second_live, DiskSnapshot({}), ALL_FILTERS, NOW)
 

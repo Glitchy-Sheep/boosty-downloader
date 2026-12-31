@@ -354,6 +354,79 @@ def test_rich_text_links_and_headers_keep_explicit_breaks_and_blank_blocks():
     ]
 
 
+@pytest.mark.parametrize('explicit', [False, True])
+@pytest.mark.parametrize('content', ['', json.dumps(['', 'unstyled', []])])
+def test_link_preserves_destination_without_inventing_an_authored_caption(
+    content: str, *, explicit: bool
+) -> None:
+    link = {
+        'type': 'link',
+        'url': EXTERNAL_URL,
+        'explicit': explicit,
+        'content': content,
+    }
+    live = _map_chunks([link, {**link, 'url': ''}])
+    assert live.blocks == [
+        TextBlock([TextFragment('', link_url=EXTERNAL_URL)]),
+        TextBlock([]),
+    ]
+
+
+def test_link_containing_only_a_line_break_keeps_the_break_and_destination() -> None:
+    live = _map_chunks(
+        [{'type': 'link', 'url': EXTERNAL_URL, 'explicit': False, 'content': '\r\n'}]
+    )
+    assert live.blocks == [
+        TextBlock([TextFragment('', link_url=EXTERNAL_URL), LineBreak()])
+    ]
+
+
+@pytest.mark.parametrize('caption', ['', '\n'])
+def test_link_without_caption_keeps_heading_level_and_break_style(caption: str) -> None:
+    link = {
+        'type': 'link',
+        'url': EXTERNAL_URL,
+        'explicit': False,
+        'content': json.dumps([caption, 'header-two', [[0, 0, len(caption)]]]),
+    }
+    fragment = TextFragment(
+        '', link_url=EXTERNAL_URL, header_level=2, style=TextStyle(bold=bool(caption))
+    )
+    assert _map_chunks([link]).blocks == [
+        TextBlock([fragment, LineBreak()] if caption else [fragment])
+    ]
+
+
+@pytest.mark.parametrize('nested', [False, True])
+def test_list_keeps_link_between_text_fragments(*, nested: bool):
+    url = 'https://example.com/lesson?part=1&lang=en'
+    link = {
+        'type': 'link',
+        'url': url,
+        'explicit': True,
+        'content': json.dumps(['lesson', 'unstyled', [[2, 0, 6]]]),
+    }
+    item: dict[str, object] = {
+        'data': [text_chunk('See '), link, text_chunk(' today.')]
+    }
+    expected = ListItem(
+        data=[
+            TextBlock([TextFragment('See ')]),
+            TextBlock(
+                [TextFragment('lesson', link_url=url, style=TextStyle(italic=True))]
+            ),
+            TextBlock([TextFragment(' today.')]),
+        ]
+    )
+    if nested:
+        item = {'items': [item]}
+        expected = ListItem(data=[], nested_items=[expected])
+
+    live = _map_chunks([{'type': 'list', 'items': [item]}])
+
+    assert live.blocks == [ListBlock(items=[expected])]
+
+
 @pytest.mark.parametrize('style', ['ordered', 'checklist'])
 def test_nested_lists_keep_text_breaks_and_fall_back_for_unknown_style(style: str):
     live = _map_chunks(
