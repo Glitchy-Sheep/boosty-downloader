@@ -33,7 +33,7 @@ The codebase uses `from __future__ import annotations` and `TYPE_CHECKING` block
 
 ## Import Linter (layer boundaries)
 
-[Import Linter](https://import-linter.readthedocs.io/) checks that imports follow the layers `cli -> application -> infrastructure -> domain`: a layer may import the layers below it, never the ones above. Contract: `[tool.importlinter]` in `pyproject.toml`. Imports under `TYPE_CHECKING` count too.
+[Import Linter](https://import-linter.readthedocs.io/) checks the layers `cli -> viewer -> application -> infrastructure -> domain`: a layer may import the layers below it, never the ones above. An additional contract forbids viewer imports from infrastructure; the viewer uses application ports and receives adapters from the CLI. Contracts live under `[tool.importlinter]` in `pyproject.toml`. Imports under `TYPE_CHECKING` count too.
 
 ## Command Reference
 

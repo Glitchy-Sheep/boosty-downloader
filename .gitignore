@@ -198,3 +198,9 @@ poetry.toml
 
 # task api:changes output
 api-changes.json
+
+# Task checksum cache
+.task/
+
+# Generated viewer development library
+/.sample/
