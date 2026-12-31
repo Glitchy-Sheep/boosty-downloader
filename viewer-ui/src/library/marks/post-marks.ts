@@ -6,6 +6,7 @@ import type { MediaPost, PostRow } from '@/library/model/api.gen'
 export type PostMarkMembership = { key: QueryKey; row: PostRow }
 
 export type PostMarkKind = 'seen' | 'favorite'
+export type PostMarkTarget = string | PostRow | Pick<PostRow, 'id' | 'access' | 'favorite'>
 type PostSeenState = Pick<PostRow, 'seen' | 'updated'>
 
 export type PostMarkChange =
@@ -23,6 +24,10 @@ export type PostMarkRequest = {
 }
 
 export type PostMarkContext = WriteContext
+
+export function postMarkId(target: PostMarkTarget): string {
+  return typeof target === 'string' ? target : target.id
+}
 
 /** Newly added content makes a previously seen post unread again. */
 export function isPostUnread(post: Pick<PostRow, 'access' | 'seen' | 'updated'>): boolean {

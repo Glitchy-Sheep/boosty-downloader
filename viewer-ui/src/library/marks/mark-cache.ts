@@ -15,13 +15,23 @@ import {
   applySourceMark,
   isPostUnread,
   postMarkChange,
+  postMarkId,
   type PostMarkChange,
   type PostMarkContext,
   type PostMarkKind,
   type PostMarkMembership,
   type PostMarkRequest,
+  type PostMarkTarget,
 } from '@/library/marks/post-marks'
-import type { Author, MarkResult, PostFilters, PostList, PostRow } from '@/library/model/api.gen'
+import type {
+  Author,
+  MarkResult,
+  MediaPost,
+  PostDetail,
+  PostFilters,
+  PostList,
+  PostRow,
+} from '@/library/model/api.gen'
 import { comparePosts } from '@/library/model/post-neighbours'
 
 type AuthorMarkDelta = { unseen: number; favorites: number }
@@ -67,18 +77,31 @@ function cachedPostRow(client: QueryClient, author: string, postId: string): Pos
     : undefined
 }
 
-/** A direct Media visit needs only its real shared post data to toggle a heart. */
+/** The visible heart can be newer than another view's retained post after a sync. */
+function withVisibleFavorite<T extends MediaPost>(
+  source: T | undefined,
+  target: PostMarkTarget,
+): T | undefined {
+  if (!source || typeof target === 'string') return source
+  return { ...source, access: target.access, favorite: target.favorite }
+}
+
 export function cachedPostMarkRequest(
   client: QueryClient,
   author: string,
-  postId: string,
+  target: PostMarkTarget,
   kind: PostMarkKind,
 ): PostMarkRequest | undefined {
-  const row = cachedPostRow(client, author, postId)
+  const postId = postMarkId(target)
+  // A bulk update can refresh the timeline before the selected post is reloaded.
+  const row =
+    typeof target !== 'string' && 'updated' in target
+      ? projectPostMarks(client, author, target)
+      : withVisibleFavorite(cachedPostRow(client, author, postId), target)
   if (row)
     return row.access === 'open' ? createPostMarkRequest(client, author, row, kind) : undefined
   if (kind !== 'favorite') return undefined
-  const post = cachedMediaPost(client, author, postId)
+  const post = withVisibleFavorite(cachedMediaPost(client, author, postId), target)
   if (!post || post.access === 'locked') return undefined
   return {
     author,
@@ -101,16 +124,29 @@ function changeAuthorCounts(client: QueryClient, author: string, delta: AuthorMa
   )
 }
 
+// A single mark cannot refresh the rest of the post or other rows in its list.
+function patchDetail(
+  client: QueryClient,
+  request: PostMarkRequest,
+  change: PostMarkChange,
+  direction: 'next' | 'previous' = 'next',
+): void {
+  const detail = client.getQueryCache().find<PostDetail>({
+    queryKey: postQuery(request.author, request.postId).queryKey,
+  })
+  if (detail?.state.data)
+    detail.setState({ data: applyMarkFields(detail.state.data, change, direction) })
+}
+
 function patchRows(
   client: QueryClient,
   request: PostMarkRequest,
   update: (row: PostRow) => PostRow,
 ): void {
-  for (const [key, list] of client.getQueriesData<PostList>({
-    queryKey: ['posts', request.author],
-  })) {
+  for (const query of client.getQueryCache().findAll({ queryKey: ['posts', request.author] })) {
+    const list = query.state.data as PostList | undefined
     if (!list) continue
-    const filters = key[2] as PostFilters
+    const filters = query.queryKey[2] as PostFilters
     const existing = list.rows.find((row) => row.id === request.postId)
     const proven = existing ?? provenPostRow(request, filters)
     if (!proven) continue
@@ -120,15 +156,14 @@ function patchRows(
     const rows = list.rows.filter((row) => row.id !== request.postId)
     if (matchesMarkFilters(next, filters)) rows.push(next)
     rows.sort((left, right) => comparePosts(left, right, filters.order))
-    client.setQueryData(
-      key,
-      rows.length === list.rows.length ? { ...list, rows } : postListWithRows(rows),
-    )
+    query.setState({
+      data: rows.length === list.rows.length ? { ...list, rows } : postListWithRows(rows),
+    })
   }
 }
 
 export function applyPostMark(client: QueryClient, request: PostMarkRequest): AppliedPostMark {
-  const { author, postId, source, change } = request
+  const { author, source, change } = request
   const unseenDelta =
     source.kind === 'post'
       ? Number(isPostUnread(applyMarkFields(source.row, change))) - Number(isPostUnread(source.row))
@@ -137,10 +172,7 @@ export function applyPostMark(client: QueryClient, request: PostMarkRequest): Ap
     unseen: unseenDelta,
     favorites: change.kind === 'favorite' ? Number(change.next) - Number(change.previous) : 0,
   }
-  client.setQueryData(
-    postQuery(author, postId).queryKey,
-    (post) => post && applyMarkFields(post, change),
-  )
+  patchDetail(client, request, change)
   patchRows(client, request, (row) => applyMarkFields(row, change))
   patchMediaMarks(client, request, change)
   changeAuthorCounts(client, author, delta)
@@ -168,12 +200,9 @@ export function rollbackPostMark(
   request: PostMarkRequest,
   context: AppliedPostMark,
 ): void {
-  const { author, postId, change } = request
+  const { author, change } = request
   settlePostMark(client, request, context, change, 'previous')
-  client.setQueryData(
-    postQuery(author, postId).queryKey,
-    (post) => post && applyMarkFields(post, change, 'previous'),
-  )
+  patchDetail(client, request, change, 'previous')
   patchRows(client, request, (row) =>
     projectPostMarks(client, author, applyMarkFields(row, change, 'previous'), change.kind),
   )
@@ -191,16 +220,13 @@ export function acceptPostMark(
   context: AppliedPostMark,
   updateCounts: boolean,
 ): void {
-  const { author, postId, change } = request
+  const { author, change } = request
   const confirmed =
     change.kind === 'favorite'
       ? { ...change, next: result.post.favorite }
       : { ...change, next: { seen: result.post.seen, updated: result.post.updated } }
   settlePostMark(client, request, context, confirmed)
-  client.setQueryData(
-    postQuery(author, postId).queryKey,
-    (post) => post && applyMarkFields(post, confirmed),
-  )
+  patchDetail(client, request, confirmed)
   patchRows(client, request, (row) =>
     projectPostMarks(client, author, applyMarkFields(row, confirmed), change.kind),
   )

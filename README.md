@@ -30,6 +30,7 @@ This CLI tool downloads content from Boosty.to in bulk and saves complete post p
     - [Step 2: Paste the cookie and auth header into the config file](#step-2-paste-the-cookie-and-auth-header-into-the-config-file)
     - [Step 3: Run the utility](#step-3-run-the-utility)
   - [🔄 Continuing a download](#-continuing-a-download)
+  - [Browse the local library](#browse-the-local-library)
   - [🛡️ When downloads fail](#️-when-downloads-fail)
   - [💖 Contributing](#-contributing)
   - [📜 License](#-license)
@@ -86,6 +87,8 @@ This CLI tool downloads content from Boosty.to in bulk and saves complete post p
    ```bash
    boosty-downloader --help
    ```
+
+The installer pulls a [pinned SQLite runtime](docs/concepts/library-index.md#reads-and-rebuilds) for the library index. You can download and browse at the same time without installing SQLite separately or changing your system Python.
 
 ## 🚀 Configuration for Usage
 
@@ -173,6 +176,28 @@ boosty-downloader render YOUR_CREATOR_NAME -o ./v5-downloads
 ```
 
 Omit the creator to render the whole library. The command needs no credentials or search index. It uses the complete saved body and the files currently on disk, including retained media removed by the creator. Local media observations and the successful page-template version are saved in `post.json`; API synchronization timestamps, media files and viewing marks are preserved. Posts with no saved body have no page to rebuild. A previously saved body remains usable after losing access to the remote post.
+
+## Browse the local library
+
+Browse a saved v5 library without Boosty credentials or an Internet connection. Keep the local server running while you use the viewer:
+
+```bash
+boosty-downloader view -o ./v5-downloads
+boosty-downloader view -o ./v5-downloads --no-open --port 8314
+boosty-downloader view -o ./v5-downloads --lan
+```
+
+The first command opens your browser at the printed localhost address. `--no-open` leaves browser launch to you; Ctrl+C stops the server. Global `--config PATH` selects path settings, and `view --cache-dir PATH` selects the disposable index location.
+
+Click the current author's name to switch libraries and press `?` for keyboard help. In **Posts**, search the saved text, jump to a month or select posts to mark them seen or unseen. In **Media**, browse photos, videos, audio and files. Both tabs remember their own filters and position. Pick several media types or tags to broaden a search. The audio queue keeps playing across tabs and authors.
+
+![Library viewer showing a post timeline beside a saved post](docs/assets/library-viewer.png)
+
+On the same computer, **Open in default app** and **Show in Finder/Explorer** use the available system tools. Open acts like opening the file in the file manager: a program can start and a script may execute. Read the [local-file guidance](docs/concepts/viewer.md#files-on-this-computer), including origin warnings and shared-computer trust.
+
+Use `--lan` only on a trusted local network. The viewer uses plain HTTP with no login; anyone who can reach it can browse, download and change viewing marks. Do not expose it through port forwarding, a reverse proxy or a public tunnel. Remote browsers keep browser viewing and downloads, while native file actions stay on the server's own computer.
+
+See the [viewer guide](docs/concepts/viewer.md) for keyboard controls, playback, saved data, recovery and network access. Keep older downloads in their original folder and use a separate v5 destination; see [moving from v4](docs/concepts/library-storage.md#moving-from-v4).
 
 ## 🛡️ When downloads fail
 

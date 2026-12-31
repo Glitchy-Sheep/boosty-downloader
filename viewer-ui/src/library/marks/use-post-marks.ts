@@ -2,7 +2,7 @@ import { useIsMutating, useMutationState, useQueryClient } from '@tanstack/react
 
 import { markMutationKeys } from '@/library/marks/mark-keys'
 import { togglePostMark } from '@/library/marks/mark-mutations'
-import type { PostMarkKind } from '@/library/marks/post-marks'
+import { postMarkId, type PostMarkKind, type PostMarkTarget } from '@/library/marks/post-marks'
 
 function useMarkState(author: string, postId: string, kind: PostMarkKind) {
   const states = useMutationState({
@@ -21,13 +21,15 @@ function useMarkState(author: string, postId: string, kind: PostMarkKind) {
 export function usePostMarkActions(author: string) {
   const client = useQueryClient()
   return {
-    toggleSeen: (postId: string): void => togglePostMark(client, author, postId, 'seen'),
-    toggleFavorite: (postId: string): void => togglePostMark(client, author, postId, 'favorite'),
+    toggleSeen: (target: PostMarkTarget): void => togglePostMark(client, author, target, 'seen'),
+    toggleFavorite: (target: PostMarkTarget): void =>
+      togglePostMark(client, author, target, 'favorite'),
   }
 }
 
 /** Row, page and keyboard controls share pending work and retained error feedback. */
-export function usePostMarks(author: string, postId: string) {
+export function usePostMarks(author: string, target: PostMarkTarget) {
+  const postId = postMarkId(target)
   const seen = useMarkState(author, postId, 'seen')
   const favorite = useMarkState(author, postId, 'favorite')
   const bulkPending = useIsMutating({ mutationKey: markMutationKeys.bulk(author) }) > 0
@@ -41,7 +43,7 @@ export function usePostMarks(author: string, postId: string) {
     favorite: {
       ...favorite,
       pending: favorite.pending || bulkPending,
-      toggle: () => actions.toggleFavorite(postId),
+      toggle: () => actions.toggleFavorite(target),
     },
   }
 }

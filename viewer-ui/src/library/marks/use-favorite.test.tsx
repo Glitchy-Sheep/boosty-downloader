@@ -131,6 +131,34 @@ test('completion for one post does not erase another pending favorite or its cou
   client.clear()
 })
 
+test.each(['open', 'locked'] as const)(
+  'the visible row determines the next favorite even with a stale %s detail',
+  async (access) => {
+    const request = vi.fn().mockResolvedValue(
+      Response.json({
+        post: { ...savedRow, favorite: false },
+        author: { ...savedAuthor, favorites: 0 },
+      }),
+    )
+    vi.stubGlobal('fetch', request)
+    const { client, wrapper } = setup()
+    const key = postQuery('studio', savedPost.id).queryKey
+    client.setQueryData(key, { ...savedPost, access, favorite: false })
+    const hook = renderHook(() => useFavorite('studio', savedRow), { wrapper })
+    act(() => hook.result.current.toggle())
+    await waitFor(() => expect(request).toHaveBeenCalledOnce())
+    expect(request).toHaveBeenCalledWith(
+      `/api/authors/studio/posts/${savedRow.id}/marks`,
+      expect.objectContaining({ method: 'PUT', body: JSON.stringify({ favorite: false }) }),
+    )
+    await waitFor(() => expect(hook.result.current.pending).toBe(false))
+    expect(client.getQueryData(postsQuery('studio', {}).queryKey)?.rows[0]?.favorite).toBe(false)
+    expect(client.getQueryData(key)).toEqual({ ...savedPost, access, favorite: false })
+    hook.unmount()
+    client.clear()
+  },
+)
+
 test('locked retained posts cannot write favorites', () => {
   const request = vi.fn()
   vi.stubGlobal('fetch', request)
